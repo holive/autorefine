@@ -32,6 +32,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.prompt import Prompt
+from rich.text import Text
 from rich import box
 
 console = Console()
@@ -156,7 +157,13 @@ def run_cheap_checks(artifact_text: str, cheap_checks: List[Dict]) -> Dict[str, 
         name = check['name']
         rule = check.get('rule', check.get('description', '')).lower()
 
-        if 'search for' in rule or 'must mention' in rule:
+        word_limit = re.fullmatch(r'word count\s*(>=|<=)\s*(\d+)', rule.split('\n', 1)[0].strip())
+        if word_limit:
+            op, limit = word_limit.groups()
+            count = len(artifact_text.split())
+            ok = count >= int(limit) if op == '>=' else count <= int(limit)
+            results[name] = "PASS" if ok else "FAIL"
+        elif 'search for' in rule or 'must mention' in rule:
             # extract terms from quoted strings or OR-separated patterns
             terms = re.findall(r'"([^"]+)"', rule)
             if terms:
@@ -343,6 +350,50 @@ def build_context_section(context_path: Optional[Path]) -> str:
     return ""
 
 
+def judge_inputs(judge_dir, dims_config, context_path):
+    """Prepare one fixed set of validated judges for both sides of the edit."""
+    context = build_context_section(context_path)
+    judges = {}
+    for path in sorted(judge_dir.glob('*.md')):
+        meta = parse_judge_frontmatter(path)
+        dim = meta['dimension']
+        if dim != path.stem or dim in judges:
+            raise SystemExit(f"Judge dimension must be unique and match filename: {path}")
+        prompt = load_judge_prompt(path)
+        receipt = judge_dir / f'{dim}_split_meta.json'
+        if receipt.exists():
+            tested = json.loads(receipt.read_text()).get('validated_body')
+            if tested != hashlib.sha256(prompt.encode()).hexdigest():
+                raise SystemExit(f"Validate the current judge on dev and test before use: {dim}")
+        elif prompt.startswith('# Judge:') or not all(
+            re.search(rf'^test_{key}:', path.read_text(), re.M) and 0.8 <= meta[key] <= 1
+            for key in ('tpr', 'tnr')
+        ):
+            raise SystemExit(f"No validation record for {dim}")
+        else:
+            console.print(f"[yellow]Using manually supplied judge metrics for {dim}[/yellow]")
+        judges[dim] = (prompt, meta['weight'])
+
+    if sorted(judges) != sorted(dims_config['dimensions']):
+        raise SystemExit("Judge files must match the configured dimensions")
+    fingerprint = hashlib.sha256(json.dumps(
+        [judges, context, dims_config], sort_keys=True
+    ).encode()).hexdigest()
+    return judges, context, fingerprint
+
+
+def build_requests(judges, context, artifact):
+    requests = []
+    for dim, (prompt, _) in judges.items():
+        if '{TEXT}' in prompt:
+            full = context + prompt.replace('{TEXT}', artifact)
+        else:
+            full = (f"{prompt}\n{context}\n---\n\nARTIFACT TO EVALUATE:\n\n{artifact}"
+                    "\n\n---\n\nyour verdict (PASS or FAIL) and brief critique:")
+        requests.append({'dimension': dim, 'prompt': full})
+    return requests
+
+
 # ============================================================================
 # iteration state management
 # ============================================================================
@@ -379,6 +430,8 @@ def init_mode(artifact_path: Path, improve_path: Path):
     artifact_text = artifact_path.read_text()
 
     sections = extract_constrained_sections(artifact_text, improve_config['hard_constraints'])
+    if set(sections) != set(improve_config['hard_constraints']):
+        raise SystemExit("Cannot initialize with missing frozen sections")
     hashes = hash_sections(sections)
 
     RUNS_DIR.mkdir(exist_ok=True)
@@ -412,6 +465,11 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
     # verify constraints
     improve_config = parse_improve_md(improve_path)
     constraint_hashes_path = RUNS_DIR / 'constraint_hashes.json'
+    if not constraint_hashes_path.is_file():
+        raise SystemExit("Initialize the baseline before scoring")
+    frozen = json.loads(constraint_hashes_path.read_text())
+    if set(frozen) != set(improve_config['hard_constraints']):
+        raise SystemExit("Frozen headings differ from the initialized baseline")
     is_valid, violations = verify_constraints(artifact_path, constraint_hashes_path,
                                               improve_config['hard_constraints'])
     if not is_valid:
@@ -434,26 +492,20 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
     iter_dir = RUNS_DIR / f'iter_{iteration:03d}'
     iter_dir.mkdir(parents=True, exist_ok=True)
 
-    judge_files = sorted(judge_dir.glob('*.md'))
-    # filter out batch/results files
-    judge_files = [f for f in judge_files if not any(s in f.name for s in ['_batch', '_results', '_truth', '_split'])]
+    judges, context, fingerprint = judge_inputs(judge_dir, dims_config, context_path)
 
     # check for cached scores (reduces judge variance between iterations)
     cached = state.get('cached_scores')
-    last_decision = state.get('last_decision', '')
     force_rejudge = state.get('force_rejudge', False)
     use_cache = (
         cached is not None
-        and last_decision == 'DISCARDED'
+        and cached.get('inputs') == fingerprint
+        and cached.get('text') == hashlib.sha256(artifact_text.encode()).hexdigest()
         and not force_rejudge
         and not state.get('adversarial_findings')
     )
 
-    # build dimension weights from judge files
-    dimension_weights = {}
-    for jf in judge_files:
-        meta = parse_judge_frontmatter(jf)
-        dimension_weights[meta['dimension']] = meta.get('weight', 1.0)
+    dimension_weights = {d: weight for d, (_, weight) in judges.items()}
     required_dimensions = sorted(dimension_weights)
 
     if use_cache:
@@ -466,17 +518,7 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
         prompt_files = []
     else:
         # normal flow: write judge prompts for all dimensions
-        context_section = build_context_section(context_path)
-
-        requests = []
-        for jf in judge_files:
-            prompt = load_judge_prompt(jf)
-            meta = parse_judge_frontmatter(jf)
-            full_prompt = f"{prompt}\n{context_section}\n---\n\nARTIFACT TO EVALUATE:\n\n{artifact_text}\n\n---\n\nyour verdict (PASS or FAIL) and brief critique:"
-            requests.append({
-                'dimension': meta['dimension'],
-                'prompt': full_prompt,
-            })
+        requests = build_requests(judges, context, artifact_text)
 
         request_path = iter_dir / 'judge_request.jsonl'
         with open(request_path, 'w') as f:
@@ -501,12 +543,14 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
         'required_dimensions': required_dimensions,
         'context_path': str(context_path) if context_path else None,
         'used_cache': use_cache,
+        'input_fingerprint': fingerprint,
+        'frozen': frozen,
     }
     prev_findings = state.get('adversarial_findings', '')
     if prev_findings:
         new_state['adversarial_findings'] = prev_findings
     # preserve cached_scores through iterations
-    if cached and not force_rejudge:
+    if use_cache:
         new_state['cached_scores'] = cached
     save_state(new_state)
 
@@ -515,7 +559,7 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
         console.print(f"[green]cached judge scores written to {iter_dir / 'judge_response.jsonl'}[/green]")
         console.print(f"\n[bold]next:[/bold] run score-after (no judging needed -- cached scores used)")
     else:
-        console.print(f"[green]judge request written to {iter_dir / 'judge_request.jsonl'} ({len(judge_files)} dimensions)[/green]")
+        console.print(f"[green]judge request written to {iter_dir / 'judge_request.jsonl'} ({len(judges)} dimensions)[/green]")
         console.print(f"\n[bold]next:[/bold] launch one agent per dimension to judge in parallel.")
         console.print(f"  each agent reads its prompt file and returns a PASS/FAIL verdict.")
         console.print(f"  prompt files:")
@@ -696,10 +740,12 @@ def apply_mutation_mode(artifact_path: Path, dimensions_path: Path, judge_dir: P
         new_artifact = response_text.strip()
         rationale = "mutation applied (no delimiters)"
 
-    console.print(f"[green]mutation applied: {rationale}[/green]")
-
-    # write mutated artifact
-    artifact_path.write_text(new_artifact)
+    frozen = state.get('frozen')
+    if frozen is None or hash_sections(extract_constrained_sections(new_artifact, list(frozen))) != frozen:
+        raise SystemExit("Frozen section missing or changed. Candidate was not applied.")
+    current = artifact_path.read_text()
+    if current != state['artifact_snapshot'] and current != state.get('new_artifact'):
+        raise SystemExit("The working file changed. Refusing to overwrite it.")
 
     # run cheap checks on new version
     dims_config = parse_dimensions_md(dimensions_path)
@@ -708,24 +754,16 @@ def apply_mutation_mode(artifact_path: Path, dimensions_path: Path, judge_dir: P
     # Re-score every required dimension after an arbitrary mutation. A change
     # aimed at one dimension can regress another, so carrying old scores
     # forward would make the composite acceptance decision unsound.
-    judge_files = sorted(judge_dir.glob('*.md'))
-    judge_files = [f for f in judge_files if not any(s in f.name for s in ['_batch', '_results', '_truth', '_split'])]
-
     # resolve context path from arg or state
     if not context_path:
         context_path_str = state.get('context_path')
         context_path = Path(context_path_str) if context_path_str else None
-    context_section = build_context_section(context_path)
-
-    requests = []
-    for jf in judge_files:
-        meta = parse_judge_frontmatter(jf)
-        prompt = load_judge_prompt(jf)
-        full_prompt = f"{prompt}\n{context_section}\n---\n\nARTIFACT TO EVALUATE:\n\n{new_artifact}\n\n---\n\nyour verdict (PASS or FAIL) and brief critique:"
-        requests.append({
-            'dimension': meta['dimension'],
-            'prompt': full_prompt,
-        })
+    judges, context, fingerprint = judge_inputs(judge_dir, dims_config, context_path)
+    if state.get('input_fingerprint') != fingerprint:
+        raise SystemExit("Scoring inputs changed. Restart scoring on the baseline.")
+    requests = build_requests(judges, context, new_artifact)
+    artifact_path.write_text(new_artifact)
+    console.print(f"[green]mutation applied: {rationale}[/green]")
 
     request_path = iter_dir / 'judge_request_after.jsonl'
     with open(request_path, 'w') as f:
@@ -835,7 +873,9 @@ def verdict_mode(artifact_path: Path, stall_threshold: int = 3, adversarial_inte
     )
 
     # keep or discard (strict: must be strictly better)
-    if composite_after > composite_before and not llm_regressions and not cheap_regressions and not cheap_missing:
+    unchanged = artifact_path.read_text().strip() == state['artifact_snapshot'].strip()
+    if (not unchanged and composite_after > composite_before and not llm_regressions
+            and not cheap_regressions and not cheap_missing):
         decision = "ADOPTED"
         best_path = RUNS_DIR / 'best.md'
         shutil.copy(artifact_path, best_path)
@@ -845,6 +885,8 @@ def verdict_mode(artifact_path: Path, stall_threshold: int = 3, adversarial_inte
         # restore original
         artifact_path.write_text(state['artifact_snapshot'])
         reasons = []
+        if unchanged:
+            reasons.append("no document change")
         if composite_after <= composite_before:
             reasons.append("composite did not improve")
         if llm_regressions:
@@ -870,6 +912,7 @@ def verdict_mode(artifact_path: Path, stall_threshold: int = 3, adversarial_inte
         'cheap_missing': cheap_missing,
         'mutation_rationale': state.get('mutation_rationale', ''),
         'decision': decision,
+        'unchanged': unchanged,
     }
     log_entry(entry)
 
@@ -890,6 +933,8 @@ def verdict_mode(artifact_path: Path, stall_threshold: int = 3, adversarial_inte
         next_state['cached_scores'] = {
             'iteration': iteration,
             'scores': cached_verdicts,
+            'inputs': state.get('input_fingerprint'),
+            'text': current_hash,
         }
     else:
         # preserve existing cache (artifact unchanged)
@@ -1021,6 +1066,7 @@ for each objection:
     save_state({
         'iteration': iteration,
         'phase': 'awaiting_adversarial',
+        'review_question': improve_config['end_to_end_question'],
     })
 
     console.print(f"\n[bold cyan]adversarial pass (iteration {iteration})[/bold cyan]")
@@ -1069,6 +1115,8 @@ def adversarial_process_mode():
     }
     with open(adv_log_path, 'a') as f:
         f.write(json.dumps(adv_entry) + '\n')
+
+    queue_checkpoint(iteration, state.get('review_question', ''))
 
     # save findings to state for next mutation request
     save_state({
@@ -1200,6 +1248,33 @@ def generate_report(log_path: Path, judge_dir: Optional[Path]):
 # checkpoint review
 # ============================================================================
 
+def queue_checkpoint(iteration: int, question: str):
+    """Snapshot the retained revision after each scheduled or manual critique."""
+    candidate = (RUNS_DIR / 'best.md').read_bytes()
+    if candidate == (RUNS_DIR / 'approved.md').read_bytes():
+        return
+    digest = hashlib.sha256(candidate).hexdigest()
+    log = RUNS_DIR / 'log.jsonl'
+    for line in log.read_text().splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if (event.get('event') == 'CHECKPOINT' and event.get('digest') == digest
+                and event.get('question') == question):
+            return
+    snapshot = RUNS_DIR / f'iter_{iteration:03d}' / f'review-{digest}.md'
+    if not snapshot.exists():
+        snapshot.write_bytes(candidate)
+    if snapshot.read_bytes() != candidate:
+        raise SystemExit("Conflicting review snapshot")
+    log_entry({
+        'event': 'CHECKPOINT', 'iteration': iteration, 'digest': digest,
+        'question': question, 'verdicts': {'quality': 'pending'},
+        'timestamp': datetime.now().isoformat(),
+    })
+    console.print("Human review queued. Run review-checkpoints when ready.")
+
+
 def review_checkpoints(log_path: Path, improve_path: Path):
     """review queued checkpoints from unattended run"""
     improve_config = parse_improve_md(improve_path)
@@ -1213,37 +1288,56 @@ def review_checkpoints(log_path: Path, improve_path: Path):
     with open(log_path) as f:
         entries = [json.loads(l) for l in f if l.strip()]
 
+    done = {(e.get('iteration'), e.get('digest'), e.get('question')) for e in entries
+            if e.get('event') == 'CHECKPOINT_REVIEW'}
     checkpoints = [e for e in entries if e.get('event') == 'CHECKPOINT'
-                   and e.get('verdicts', {}).get('quality') == 'pending']
+                   and e.get('verdicts', {}).get('quality') == 'pending'
+                   and (e.get('iteration'), e.get('digest'), e.get('question')) not in done]
 
     if not checkpoints:
         console.print("[yellow]no pending checkpoints[/yellow]")
         return
 
-    approved_path = RUNS_DIR / 'approved.md'
-    best_path = RUNS_DIR / 'best.md'
+    approved_path = log_path.parent / 'approved.md'
 
     for ckpt in checkpoints:
         iteration = ckpt['iteration']
         console.print(f"\n[bold]checkpoint at iteration {iteration}[/bold]")
 
-        approved_text = approved_path.read_text()
-        best_text = best_path.read_text()
-
-        console.print("[bold]APPROVED:[/bold]")
-        console.print(Panel(approved_text[:500] + "...", border_style="green"))
-        console.print("[bold]BEST:[/bold]")
-        console.print(Panel(best_text[:500] + "...", border_style="blue"))
-
-        quality = Prompt.ask("better, worse, or same?", choices=["b", "w", "s"], default="s")
-        ete = Prompt.ask(f"E2E: {improve_config['end_to_end_question']}", choices=["y", "n"], default="n")
-
-        if quality == "b" and ete == "y":
-            shutil.copy(best_path, approved_path)
-            console.print("[bold green]approved updated[/bold green]")
-        elif quality in ["w", "s"]:
-            shutil.copy(approved_path, best_path)
-            console.print("[yellow]reverted to approved[/yellow]")
+        digest = ckpt.get('digest', '')
+        if not re.fullmatch(r'[0-9a-f]{64}', digest):
+            console.print("Legacy checkpoint has no verifiable snapshot. Review manually.")
+            continue
+        snapshot = log_path.parent / f'iter_{iteration:03d}' / f'review-{digest}.md'
+        candidate = snapshot.read_bytes()
+        if hashlib.sha256(candidate).hexdigest() != digest:
+            raise SystemExit("Review snapshot changed. No decision recorded.")
+        question = ckpt.get('question') or improve_config['end_to_end_question']
+        if not question:
+            raise SystemExit("Missing end-to-end question. Review remains pending.")
+        approved = approved_path.read_bytes()
+        console.print(Panel(Text(approved.decode()), title="Prior approval or initial baseline"))
+        console.print(Panel(Text(candidate.decode()), title="Candidate for review"))
+        quality = Prompt.ask("Better, worse, same or defer?", choices=["b", "w", "s", "d"], default="d")
+        if quality == "d":
+            return
+        ete = Prompt.ask(Text(question), choices=["y", "n", "d"], default="d")
+        if ete == "d":
+            return
+        if approved_path.read_bytes() != approved:
+            raise SystemExit("The comparison version changed. Review again.")
+        promote = quality == "b" and ete == "y"
+        if promote:
+            approved_path.write_bytes(candidate)
+        with log_path.open('a') as log:
+            log.write(json.dumps({
+                'event': 'CHECKPOINT_REVIEW', 'iteration': iteration, 'digest': digest,
+                'question': ckpt.get('question'), 'asked': question,
+                'compared_to': hashlib.sha256(approved).hexdigest(),
+                'verdicts': {'quality': quality, 'purpose': ete}, 'promoted': promote,
+                'timestamp': datetime.now().isoformat(),
+            }) + '\n')
+        console.print("Approved snapshot updated." if promote else "Prior approval retained.")
 
 
 def placeholders_mode(artifact_path: Path):

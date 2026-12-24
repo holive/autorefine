@@ -15,9 +15,11 @@ automatically changed to agree with a judge.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import random
+import re
 import sys
 from dataclasses import dataclass
 from datetime import date
@@ -27,6 +29,7 @@ from typing import List, Tuple
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
+from rich.prompt import Prompt
 from rich import box
 
 console = Console()
@@ -152,9 +155,9 @@ def create_three_way_split(examples: List[LabeledExample]) -> Split:
     pass_examples = [e for e in examples if e.label]
     fail_examples = [e for e in examples if not e.label]
 
-    random.seed(42)
-    random.shuffle(pass_examples)
-    random.shuffle(fail_examples)
+    rng = random.Random(42)
+    rng.shuffle(pass_examples)
+    rng.shuffle(fail_examples)
 
     def split_group(group: List[LabeledExample]) -> Tuple[List, List, List]:
         n = len(group)
@@ -176,10 +179,15 @@ def create_three_way_split(examples: List[LabeledExample]) -> Split:
     pass_train, pass_dev, pass_test = split_group(pass_examples)
     fail_train, fail_dev, fail_test = split_group(fail_examples)
 
+    # Preserve split membership. Order the exported rows by content alone
+    # so neither sequential IDs nor batch position encode the class.
+    def blind_order(items):
+        return sorted(items, key=lambda e: hashlib.sha256(e.text.encode()).digest())
+
     return Split(
         train=pass_train + fail_train,
-        dev=pass_dev + fail_dev,
-        test=pass_test + fail_test
+        dev=blind_order(pass_dev + fail_dev),
+        test=blind_order(pass_test + fail_test),
     )
 
 
@@ -252,6 +260,25 @@ def build_judge_prompt(
     return "\n".join(prompt_parts)
 
 
+def ordered_results(results: List[dict], count: int) -> List[dict]:
+    """Require exactly one binary result per generated integer ID."""
+    by_id = {}
+    for item in results:
+        if not isinstance(item, dict):
+            raise SystemExit("Expected a JSON object per verdict")
+        i, verdict = item.get("id"), item.get("verdict")
+        if type(i) is not int or not 0 <= i < count or i in by_id:
+            raise SystemExit(f"Invalid or duplicate verdict ID {i!r}")
+        if not isinstance(verdict, str) or not re.fullmatch(
+            r"(?:PASS|FAIL)(?::\s*\S.*)?", verdict.strip(), re.IGNORECASE
+        ):
+            raise SystemExit(f"Invalid verdict for ID {i}")
+        by_id[i] = item
+    if len(by_id) != count:
+        raise SystemExit("Missing verdict IDs")
+    return [by_id[i] for i in range(count)]
+
+
 def compute_metrics(
     examples: List[LabeledExample],
     results: List[dict],
@@ -261,13 +288,13 @@ def compute_metrics(
     results format: [{"id": 0, "verdict": "PASS|FAIL"}, ...]
     returns (metrics, disagreements)
     """
-    verdict_map = {r["id"]: r["verdict"].strip().upper().startswith("PASS") for r in results}
+    ordered = ordered_results(results, len(examples))
 
     tp = tn = fp = fn = 0
     disagreements = []
 
     for i, example in enumerate(examples):
-        judge_pass = verdict_map.get(i, False)
+        judge_pass = ordered[i]["verdict"].strip().upper().startswith("PASS")
 
         if example.label and judge_pass:
             tp += 1
@@ -333,7 +360,7 @@ def go_nogo_decision(metrics: Metrics) -> Tuple[bool, str]:
     if n_neg < 7:
         warnings.append(f"very small FAIL sample ({n_neg}) -- confidence interval is wide")
     if n_total < 10:
-        warnings.append("tip: generate more synthetic examples to increase validation confidence")
+        warnings.append("collect more independent human labels for both classes")
 
     if metrics.tpr >= 0.90 and metrics.tnr >= 0.90:
         msg = "meets target (TPR >= 90%, TNR >= 90%)"
@@ -473,6 +500,16 @@ def score_mode(args):
     """load judge results and ground truth, compute metrics, display go/no-go."""
     output_dir = Path(args.output_dir)
     split_name = args.split  # "dev" or "test"
+    meta_path = output_dir / f"{args.dimension}_split_meta.json"
+    prompt_path = output_dir / f"{args.dimension}.md"
+    meta = json.loads(meta_path.read_text())
+    # Invalidate the previous approval on a retry, including malformed runs.
+    meta.pop("validated_body", None)
+    if split_name == "dev":
+        meta.pop("dev_body", None)
+    meta_path.write_text(json.dumps(meta, indent=2))
+    body = re.sub(r"\A---\n.*?\n---\n+", "", prompt_path.read_text(), count=1, flags=re.S)
+    body_id = hashlib.sha256(body.encode()).hexdigest()
 
     # load ground truth
     truth_path = output_dir / f"{args.dimension}_{split_name}_truth.jsonl"
@@ -486,6 +523,15 @@ def score_mode(args):
         for line in f:
             if line.strip():
                 truth.append(json.loads(line))
+
+    batch_path = output_dir / f"{args.dimension}_{split_name}_batch.jsonl"
+    batch = [json.loads(line) for line in batch_path.read_text().splitlines() if line.strip()]
+    if len(batch) != len(truth) or any(
+        row["id"] != i or truth[i]["id"] != i or
+        row["prompt"] != body.replace("{TEXT}", row["text"])
+        for i, row in enumerate(batch)
+    ):
+        raise SystemExit("Batch and current judge disagree. Rebuild and re-evaluate the batch.")
 
     heldout_is_independent = all(t.get("independent", False) for t in truth)
 
@@ -526,13 +572,15 @@ def score_mode(args):
 
     # go/no-go only on test set
     if split_name == "test":
+        if meta.get("dev_body") != body_id:
+            raise SystemExit("NO-GO: this prompt has not passed development scoring")
         if not heldout_is_independent:
             console.print(
                 "\n[bold red]NO-GO:[/bold red] held-out labels are not all "
                 "independently reviewed. Re-run split after manual labeling; "
                 "model-generated labels cannot certify judge accuracy."
             )
-            return
+            raise SystemExit(1)
         go, reason = go_nogo_decision(metrics)
         status = "[green]GO" if go else "[red]NO-GO"
         console.print(f"\n[bold]{status}:[/bold] {reason}[/{'green' if go else 'red'}]")
@@ -560,10 +608,16 @@ def score_mode(args):
                         prompt_content = prompt_content[end + 3:].lstrip("\n")
 
                 prompt_path.write_text("\n".join(frontmatter) + prompt_content)
+                meta["validated_body"] = body_id
+                meta_path.write_text(json.dumps(meta, indent=2))
                 console.print(f"[green]judge prompt updated with test metrics: {prompt_path}[/green]")
         else:
             console.print("\n[yellow]judge did not pass. refine the prompt and re-run dev scoring.[/yellow]")
+            raise SystemExit(1)
     else:
+        if go_nogo_decision(metrics)[0]:
+            meta["dev_body"] = body_id
+            meta_path.write_text(json.dumps(meta, indent=2))
         console.print(f"\n[dim]this is the {split_name} set. run --split test for go/no-go decision.[/dim]")
 
 
@@ -606,6 +660,7 @@ def adjudicate_mode(args):
     batch = [json.loads(l) for l in open(batch_path) if l.strip()]
     results = [json.loads(l) for l in open(results_path) if l.strip()]
     truth = [json.loads(l) for l in open(truth_path) if l.strip()]
+    results = ordered_results(results, len(truth))
 
     # find disagreements
     disagreements = []
