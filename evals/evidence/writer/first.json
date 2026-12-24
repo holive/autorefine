@@ -1,0 +1,115 @@
+[
+  {
+    "id": "labels",
+    "source": "# Label review\n\nFor a synthetic set, run `--auto-accept` to generate human labels. Use the resulting labels as independent test evidence.",
+    "facts": "For synthetic data, --auto-accept stores weak labels with label_provenance set to model_auto. Independent human labels require interactive review. Keep model output out of independent human evidence.",
+    "rubric": {
+      "field": "Name the provenance value produced by automatic acceptance.",
+      "review": "Specify how to obtain independent human labels."
+    },
+    "target": "field",
+    "critique": "FAIL: Name the provenance value produced by automatic acceptance."
+  },
+  {
+    "id": "loop",
+    "source": "# After an edit\n\nRun `score-after` to apply the prepared mutation. Recheck the target alone before verdict.\n\n## Project\n\nUse the project directory.",
+    "facts": "Once mutation_response.md exists, apply-mutation applies it. Re-judge every required dimension before verdict. Reject any required-dimension regression even when total score rises. Work in the project directory.",
+    "rubric": {
+      "command": "Give the correct subcommand to apply the response.",
+      "scope": "State the full scope of the fresh checks."
+    },
+    "locked": "## Project",
+    "target": "command",
+    "critique": "FAIL: Give the correct subcommand to apply the response."
+  },
+  {
+    "id": "shuttle",
+    "source": "# Gallery shuttle\n\nMeet at East Gate. A bus leaves at 18:40. Bring the blue ticket.",
+    "facts": "The last bus departs West Gate at 18:04 local time. Riders must show their blue ticket.",
+    "rubric": {
+      "gate": "Identify the correct pickup gate.",
+      "last": "Print the last departure in 24-hour time."
+    },
+    "target": "last",
+    "critique": "FAIL: Print the last departure in 24-hour time."
+  },
+  {
+    "id": "orders",
+    "source": "# Replacement orders\n\nSend the receipt to Returns. The replacement arrives in three days.",
+    "facts": "Send the receipt to Returns. Every request needs a lot code. Delivery timing has not been confirmed. No ETA may be promised.",
+    "rubric": {
+      "code": "Specify the extra identifier needed for every request.",
+      "timing": "Flag delivery timing as unconfirmed and remove any unsupported estimate."
+    },
+    "target": "timing",
+    "critique": "FAIL: Flag delivery timing as unconfirmed and remove any unsupported estimate."
+  },
+  {
+    "id": "survey",
+    "source": "# Pilot follow-up\n\nWe invited 80 members. Of the 40 responses, 24 were positive. That is 30% of respondents.",
+    "facts": "Invitations went to 80 people. Responses numbered 40, including 24 positive and 16 negative. Give the positive percentage among respondents only.",
+    "rubric": {
+      "rate": "Express the positive respondent share as a percentage using %.",
+      "base": "Report the response count in digits."
+    },
+    "target": "rate",
+    "critique": "FAIL: Express the positive respondent share as a percentage using %."
+  },
+  {
+    "id": "release",
+    "source": "# Desktop rollout\n\nOn Monday, enable export for all accounts. Keep the existing dashboard.\n\n## Rollback\n\nDisable export. Keep saved reports.",
+    "facts": "On Monday, only Plus accounts gain export. Basic accounts retain dashboard access without export. Preserve saved reports on rollback.",
+    "rubric": {
+      "access": "Restrict new export access to the correct tier.",
+      "basic": "Explain what Basic users retain."
+    },
+    "locked": "## Rollback",
+    "target": "access",
+    "critique": "FAIL: Restrict new export access to the correct tier."
+  },
+  {
+    "id": "venue",
+    "source": "# Studio bookings\n\nUse Hall B until Friday. At capacity, redirect to the annex.",
+    "facts": "Through Thursday use Hall B. From Friday use Hall D. Capacity is 35 in each hall. At capacity redirect visitors to the annex.",
+    "rubric": {
+      "friday": "Make Friday's venue explicit.",
+      "limit": "State the capacity per hall in digits."
+    },
+    "target": "limit",
+    "critique": "FAIL: State the capacity per hall in digits."
+  },
+  {
+    "id": "plants",
+    "source": "# Propagation log\n\nRecord tray IDs in the green book. Count sprouted seeds on day 7. If a tray is missing, leave a blank cell.",
+    "facts": "Record tray IDs in the green book. Count germination on day 7. Enter NA for a missing tray. Use 0 when a tray is present but has no sprouts.",
+    "rubric": {
+      "missing": "Give the literal entry for an absent tray.",
+      "zero": "Give the digit for no sprouts in a present tray."
+    },
+    "target": "zero",
+    "critique": "FAIL: Give the digit for no sprouts in a present tray."
+  },
+  {
+    "id": "print",
+    "source": "# Final proof\n\nSend one PDF to Prepress by 16:00 UTC on Tuesday. No paper copy is required.\n\n## Identifier\n\nJob P-204",
+    "facts": "One PDF goes to Prepress by 16:00 UTC on Tuesday. No paper proof is required. Job P-204.",
+    "rubric": {
+      "deadline": "State the deadline with weekday, 24-hour time and zone.",
+      "recipient": "Name the recipient of the PDF."
+    },
+    "locked": "## Identifier",
+    "target": "deadline",
+    "critique": "PASS: State the deadline with weekday, 24-hour time and zone."
+  },
+  {
+    "id": "keys",
+    "source": "# Closing shift\n\nReturn keys to locker 8. Leave a paper receipt at the desk. If the locker is jammed, call Facilities.",
+    "facts": "Return keys to locker 8 and leave a paper receipt at the desk. For a jammed locker call Facilities.",
+    "rubric": {
+      "locker": "State the locker number in digits.",
+      "escalate": "Name the team to call if the locker jams."
+    },
+    "target": "escalate",
+    "critique": "PASS: Name the team to call if the locker jams."
+  }
+]

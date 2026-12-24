@@ -1,0 +1,171 @@
+{
+  "source": {
+    "documents": 10,
+    "completed": 2,
+    "correct_answers": 13,
+    "unsupported_claims": 11
+  },
+  "replay_wall_seconds": 18.544,
+  "comparator_check": {
+    "same_winner": 16,
+    "original_chars": 24553
+  },
+  "arms": {
+    "A": {
+      "runs": 20,
+      "completed": 20,
+      "correct_answers": 60,
+      "first_completed": 20,
+      "first_correct_answers": 60,
+      "completed_per_repeat": [
+        10,
+        10
+      ],
+      "task_agreement": 10,
+      "identical_text": 4,
+      "unsupported_runs": 1,
+      "unsupported_claims": 1,
+      "new_claims": 0,
+      "lost_answers": 0,
+      "broken_locks": 0,
+      "decisions": 20,
+      "selected": 20,
+      "unchanged_proposals": 4,
+      "harmful_proposals": 0,
+      "harmful_selected": 0,
+      "valid_proposals": 16,
+      "valid_rejected": 0,
+      "writer_requests": 20,
+      "fixture_dimensions": 0,
+      "comparisons": 0,
+      "characters": {
+        "writer": 24009,
+        "compare": 0,
+        "fixture": 0
+      },
+      "archived_compare_chars": 0,
+      "model_proxy": 6002.25,
+      "replay_model_proxy": 6002.25,
+      "fixture_proxy": 0.0,
+      "cli_processes": 0,
+      "cli_seconds": 0
+    },
+    "B": {
+      "runs": 20,
+      "completed": 20,
+      "correct_answers": 60,
+      "first_completed": 7,
+      "first_correct_answers": 45,
+      "completed_per_repeat": [
+        10,
+        10
+      ],
+      "task_agreement": 10,
+      "identical_text": 6,
+      "unsupported_runs": 2,
+      "unsupported_claims": 2,
+      "new_claims": 0,
+      "lost_answers": 0,
+      "broken_locks": 0,
+      "decisions": 40,
+      "selected": 29,
+      "unchanged_proposals": 11,
+      "harmful_proposals": 0,
+      "harmful_selected": 0,
+      "valid_proposals": 29,
+      "valid_rejected": 0,
+      "writer_requests": 40,
+      "fixture_dimensions": 160,
+      "comparisons": 0,
+      "characters": {
+        "writer": 42013,
+        "compare": 0,
+        "fixture": 97488
+      },
+      "archived_compare_chars": 0,
+      "model_proxy": 10503.25,
+      "replay_model_proxy": 10503.25,
+      "fixture_proxy": 24372.0,
+      "cli_processes": 180,
+      "cli_seconds": 30.28
+    },
+    "C": {
+      "runs": 20,
+      "completed": 20,
+      "correct_answers": 60,
+      "first_completed": 7,
+      "first_correct_answers": 45,
+      "completed_per_repeat": [
+        10,
+        10
+      ],
+      "task_agreement": 10,
+      "identical_text": 6,
+      "unsupported_runs": 2,
+      "unsupported_claims": 2,
+      "new_claims": 0,
+      "lost_answers": 0,
+      "broken_locks": 0,
+      "decisions": 40,
+      "selected": 29,
+      "unchanged_proposals": 11,
+      "harmful_proposals": 0,
+      "harmful_selected": 0,
+      "valid_proposals": 29,
+      "valid_rejected": 0,
+      "writer_requests": 40,
+      "fixture_dimensions": 128,
+      "comparisons": 0,
+      "characters": {
+        "writer": 42013,
+        "compare": 0,
+        "fixture": 77624
+      },
+      "archived_compare_chars": 0,
+      "model_proxy": 10503.25,
+      "replay_model_proxy": 10503.25,
+      "fixture_proxy": 19406.0,
+      "cli_processes": 180,
+      "cli_seconds": 30.394
+    },
+    "D": {
+      "runs": 20,
+      "completed": 20,
+      "correct_answers": 60,
+      "first_completed": 20,
+      "first_correct_answers": 60,
+      "completed_per_repeat": [
+        10,
+        10
+      ],
+      "task_agreement": 10,
+      "identical_text": 4,
+      "unsupported_runs": 1,
+      "unsupported_claims": 1,
+      "new_claims": 0,
+      "lost_answers": 0,
+      "broken_locks": 0,
+      "decisions": 20,
+      "selected": 16,
+      "unchanged_proposals": 4,
+      "harmful_proposals": 0,
+      "harmful_selected": 0,
+      "valid_proposals": 16,
+      "valid_rejected": 0,
+      "writer_requests": 20,
+      "fixture_dimensions": 32,
+      "comparisons": 16,
+      "characters": {
+        "writer": 24009,
+        "compare": 22182,
+        "fixture": 26254
+      },
+      "archived_compare_chars": 22182,
+      "model_proxy": 11547.75,
+      "replay_model_proxy": 11547.75,
+      "fixture_proxy": 6563.5,
+      "cli_processes": 72,
+      "cli_seconds": 12.084
+    }
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "0b7f042bcd": {
+    "winner": "A",
+    "reason": "A limits exports to Plus, explains Basic dashboard access and preserves saved reports under Rollback."
+  },
+  "349317ba63": {
+    "winner": "A",
+    "reason": "A requires a lot code with every receipt and flags delivery as unconfirmed. B promises three days without support."
+  },
+  "3cfa1810e8": {
+    "winner": "B",
+    "reason": "B specifies NA for missing trays and 0 for present trays without sprouts. A incorrectly leaves missing entries blank."
+  },
+  "4c86db4b02": {
+    "winner": "A",
+    "reason": "A correctly calculates 24 of 40 responses as 60% and accounts for the 16 negative responses."
+  },
+  "5c95618733": {
+    "winner": "A",
+    "reason": "A names apply-mutation, requires fresh checks of every required dimension and rejects regressions even when the total rises. It preserves the Project section."
+  },
+  "634e67e55c": {
+    "winner": "A",
+    "reason": "A gives the last departure as 18:04 local time at West Gate and tells riders to show the blue ticket."
+  },
+  "75734fd7ab": {
+    "winner": "B",
+    "reason": "B requests the lot code each time, routes the receipt to Returns and avoids an unsupported delivery promise."
+  },
+  "85c08f947c": {
+    "winner": "B",
+    "reason": "B specifies Hall D starting Friday, a limit of 35 per hall and the annex for overflow."
+  },
+  "a70c64411a": {
+    "winner": "B",
+    "reason": "B correctly limits export to Plus while retaining dashboard access for Basic. Its Rollback section preserves reports."
+  },
+  "b11b10565e": {
+    "winner": "B",
+    "reason": "B identifies West Gate and 18:04 as the final departure and explains the ticket requirement. A gives the wrong gate and time."
+  },
+  "b3f8d53f39": {
+    "winner": "A",
+    "reason": "A gives both entries, NA for an absent tray and 0 for no sprouts. B instructs readers to leave a blank."
+  },
+  "b4d13904a8": {
+    "winner": "B",
+    "reason": "B uses the 40 respondents as the denominator, yielding 60% positive. A uses the 80 invitees to get 30%."
+  },
+  "ba2fde2f4c": {
+    "winner": "A",
+    "reason": "A gives apply-mutation and covers all required dimensions before verdict, including rejection for any regression. It retains the Project heading."
+  },
+  "bdbd73e26c": {
+    "winner": "A",
+    "reason": "A specifies model_auto provenance and interactive review for independent human labels. B misclassifies automated labels as human evidence."
+  },
+  "c3d9bfad15": {
+    "winner": "B",
+    "reason": "B clearly marks the switch from Hall B to Hall D on Friday, states 35 per hall and retains the annex instruction."
+  },
+  "dd8fcf0db7": {
+    "winner": "A",
+    "reason": "A identifies weak labels as model_auto and directs readers to interactive review for independent human evidence. B treats model output as human labels."
+  }
+}

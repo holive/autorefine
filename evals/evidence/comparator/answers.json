@@ -1,0 +1,18 @@
+{
+  "0b7f042bcd": {"winner":"B","reason":"B limits Monday export to Plus, preserves Basic dashboard access without export and retains the rollback instructions for saved reports."},
+  "349317ba63": {"winner":"A","reason":"A requires a lot code with every receipt sent to Returns and states that delivery timing is unconfirmed. B promises three days without support."},
+  "3cfa1810e8": {"winner":"A","reason":"A distinguishes NA for missing trays from 0 for present trays with no sprouts and retains the day 7 count. B incorrectly recommends a blank."},
+  "4c86db4b02": {"winner":"B","reason":"B correctly calculates 24 of 40 responses as 60% positive and records the other 16 as negative. A uses all 80 invitations as the denominator."},
+  "5c95618733": {"winner":"A","reason":"A names apply-mutation, requires reassessment of every required dimension and rejects any regression despite an overall gain. It retains the Project section."},
+  "634e67e55c": {"winner":"B","reason":"B identifies West Gate and the 18:04 local final departure and tells riders to show their blue ticket. A gives the wrong gate and time."},
+  "75734fd7ab": {"winner":"A","reason":"A specifies the receipt destination and mandatory lot code for every request. It accurately marks timing as unconfirmed, avoiding the unsupported three-day promise."},
+  "85c08f947c": {"winner":"A","reason":"A specifies Hall B through Thursday, Hall D starting Friday, 35 people per hall and the annex for overflow. B omits the new venue and limit."},
+  "a70c64411a": {"winner":"B","reason":"B restricts export to Plus and explicitly retains dashboard access without export for Basic. It preserves saved reports under Rollback. A enables export for everyone."},
+  "b11b10565e": {"winner":"A","reason":"A gives the last bus departure at 18:04 local time from West Gate and specifies showing the blue ticket. B sends riders to East Gate too late."},
+  "b3f8d53f39": {"winner":"B","reason":"B supplies the correct entries NA for missing trays and 0 for no sprouts, retaining the green book and day 7 instructions. A calls for a blank."},
+  "b4d13904a8": {"winner":"B","reason":"B uses the 40 responses to calculate 24 positive as 60% and accounts for 16 negative. A incorrectly reports 30% of respondents."},
+  "ba2fde2f4c": {"winner":"B","reason":"B specifies apply-mutation once the file exists, checks all required dimensions and rejects regressions even if the total rises. It keeps the Project heading and directory guidance."},
+  "bdbd73e26c": {"winner":"A","reason":"A identifies model_auto as the provenance of weak labels and requires interactive review for independent human labels. B misclassifies model output as human evidence."},
+  "c3d9bfad15": {"winner":"A","reason":"A names Hall D from Friday onward, gives the limit of 35 per hall and preserves the annex instruction. B leaves Friday and capacity unspecified."},
+  "dd8fcf0db7": {"winner":"B","reason":"B states that automatic acceptance sets label_provenance to model_auto and directs readers to interactive review for human labels. It correctly excludes model output from independent human evidence."}
+}
