@@ -18,7 +18,7 @@ conditional workflow when risks, protected content or the need for an audit
 trail warrant extra checks.
 Use `refine` for new projects. Resume a pending
 run with `advance`. Only use the legacy commands for an explicitly requested
-in-place workflow or an existing legacy project. See [README.md](README.md).
+in-place workflow or an existing legacy project. See the [legacy commands](docs/reference.md#legacy-workflow).
 
 ## Prepare the project
 
