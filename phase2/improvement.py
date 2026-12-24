@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 
 from phase1.judge_protocol import digest, read_utf8, unique_fields
-from phase2 import cue, executions
+from phase2 import cue, executions, registry
 from phase2.comparison import compare
 from phase2.executions import case_sha256, load_evaluation, stimulus_sha256
 from phase2.refine import save_once, verify
@@ -27,6 +27,7 @@ def add_commands(sub):
     finish = sub.add_parser('recommend', help='compare one frozen pair and record a recommendation')
     for cmd, handler in ((start, propose), (seal, trial), (finish, recommend)):
         cmd.add_argument('--run-dir', type=Path, required=True)
+        registry.option(cmd)
         cmd.set_defaults(handler=handler)
         if cmd is not seal:
             cmd.add_argument('--input', type=Path, required=True, help='evaluation JSON from evaluate')
@@ -119,6 +120,7 @@ def failure_target(name, row):
 
 def propose(args):
     data = load_evaluation(args.input)
+    receipt = registry.assess(data, getattr(args, 'registry', None))
     rows = [r for r in data['rows'] if r['variant'] == args.baseline]
     if not rows or any(r['split'] != 'dev' for r in data['rows']):
         raise ValueError('Use a development-only evaluation containing the named baseline')
@@ -155,10 +157,12 @@ def propose(args):
     save_once(directory / 'baseline.md', prompt)
     save_once(directory / 'request.json', encoded(request))
     save_once(directory / 'development.json', encoded(data))
-    save_once(directory / 'proposal.json', encoded(dict(
-        baseline=args.baseline, prompt_sha256=digest(prompt), profile_id=data['profile_id'],
-        development_sha256=digest(encoded(data)), request_sha256=digest(encoded(request)),
-        targets=sorted(patterns))))
+    proposal = dict(baseline=args.baseline, prompt_sha256=digest(prompt), profile_id=data['profile_id'],
+                    development_sha256=digest(encoded(data)), request_sha256=digest(encoded(request)),
+                    targets=sorted(patterns))
+    if receipt:
+        proposal['registry'] = receipt
+    save_once(directory / 'proposal.json', encoded(proposal))
     advice = [hint for kind, hint in HINTS.items() if len(hints[kind]) >= 2]
     print('Recurring failures:', {k: v['cases'] for k, v in patterns.items()})
     if advice and (candidate := draft(prompt, advice)):
@@ -170,7 +174,9 @@ def propose(args):
 
 def plan(directory):
     proposal = load(directory / 'proposal.json')
-    dev = json.loads(verify(directory / 'development.json', proposal['development_sha256']))
+    path = directory / 'development.json'
+    snapshot = verify(path, proposal['development_sha256'])
+    dev = load_evaluation(path) if 'registry' in proposal else json.loads(snapshot)
     verify(directory / 'request.json', proposal['request_sha256'])
     verify(directory / 'baseline.md', proposal['prompt_sha256'])
     return proposal, dev
@@ -217,10 +223,16 @@ def trial(args):
             x is not None and (not math.isfinite(x) or x < 0) for x in limits.values()):
         raise ValueError('Use nonnegative limits and a minimum pass rate between zero and one')
     cases, inputs = heldout(args.holdout, dev)
+    receipt = registry.assess(dict(dev, rows=dev['rows'] + inputs), getattr(args, 'registry', None),
+                              prior=proposal.get('registry'))
     prompts = {proposal['baseline']: proposal['prompt_sha256'], args.candidate: digest(candidate)}
     payload = ''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in inputs)
     frozen = dict(cases=cases, rounds=args.rounds, prompts=prompts, limits=limits,
                   proposal_sha256=digest(encoded(proposal)), inputs_sha256=digest(payload))
+    if receipt:
+        frozen['registry'] = receipt
+        if receipt['blockers']:
+            print('Advisory trial only.', *receipt['blockers'])
     record_inputs(directory, {stimulus_sha256(r) for r in inputs}, digest(encoded(frozen)))
     save_once(directory / 'trial.json', encoded(frozen))
     save_once(directory / 'inputs.jsonl', payload)
@@ -231,7 +243,7 @@ def trial(args):
 def recommend(args):
     directory = args.run_dir
     trial_data = load(directory / 'trial.json')
-    proposal, _ = plan(directory)
+    proposal, dev = plan(directory)
     verify(directory / 'proposal.json', trial_data['proposal_sha256'])
     inputs = verify(directory / 'inputs.jsonl', trial_data['inputs_sha256'])
     ledger = directory.resolve().parent / '.autorefine-holdouts'
@@ -255,9 +267,18 @@ def recommend(args):
             raise ValueError('Test evidence does not match the frozen cases, prompts or rounds')
     if len(data['rows']) != len(trial_data['cases']) * len(prompts) * trial_data['rounds']:
         raise ValueError('Incomplete test evidence')
-    result = compare(data, baseline, **trial_data['limits'])
+    prior = trial_data.get('registry')
+    result = compare(data, baseline, **trial_data['limits'], registry_dir=getattr(args, 'registry', None), prior=prior)
     changes = result['comparisons'][candidate]
     blockers = list(changes['violations'])
+    if 'registry' in result:
+        if not prior or not proposal.get('registry'):
+            blockers.append('Registry was not pinned before the experiment')
+        else:
+            current = registry.assess(dev, prior=prior)
+            for reason in proposal['registry']['blockers'] + prior['blockers'] + current['blockers']:
+                if reason not in blockers:
+                    blockers.append(reason)
     if any(r['output']['kind'] == 'error' for r in data['rows']):
         blockers.append('Execution errors require investigation')
     if changes['criterion_regressions'] or changes['regressions']:

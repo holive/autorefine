@@ -139,11 +139,16 @@ def export(args):
     print(f'Exported {len(documents)} distinct blind examples to {folder / "manifest.jsonl"}')
 
 
-def _verified_reviews(rows, folder, evaluator):
-    batch = review.restore(Namespace(run_dir=folder, evaluator=evaluator))
+def verified_report(batch, folder):
     data = review.results(batch, folder)
     verify(folder / 'report.json', digest(review.serialized(data)))
     verify(folder / 'report.md', digest('\n'.join(review.report_lines(data)) + '\n'))
+    return data
+
+
+def _verified_reviews(rows, folder, evaluator):
+    batch = review.restore(Namespace(run_dir=folder, evaluator=evaluator))
+    data = verified_report(batch, folder)
     documents = _documents(rows)
     if len(batch.documents) != len(documents) or any(
         d['facts'] or documents.get(d['id']) != d['text'] for d in batch.documents
@@ -170,7 +175,7 @@ def _verified_reviews(rows, folder, evaluator):
     return data
 
 
-def evaluate(rows, review_dir=None, evaluator=None):
+def _score(rows, review_dir, evaluator):
     rows = validate(rows)
     if (review_dir is None) != (evaluator is None):
         raise ValueError('Supply both --review-dir and --evaluator for calibrated scoring')
@@ -204,6 +209,15 @@ def evaluate(rows, review_dir=None, evaluator=None):
                 reasons[criterion] = item['reason']
         status = next(s for s in ('NEEDS_HUMAN', 'FAIL', 'PASS') if s in checks.values())
         scored.append(dict(row, case_sha256=case_sha256(row), checks=checks, reasons=reasons, status=status))
+    return result
+
+
+def evaluate(rows, review_dir=None, evaluator=None, *, registry_dir=None):
+    from phase2 import registry
+    result = _score(rows, review_dir, evaluator)
+    receipt = registry.assess(result, registry_dir)
+    if receipt is not None:
+        result['registry'] = receipt
     result['sha256'] = digest(canonical(result))
     return result
 
@@ -214,25 +228,34 @@ def load_evaluation(path):
     if not isinstance(data, dict) or not isinstance(data.get('rows'), list):
         raise ValueError('Expected an evaluation file')
     rows = [{k: row[k] for k in FIELDS if k in row} for row in data['rows']]
-    current = evaluate(rows, data.get('review_dir'), data.get('evaluator'))
+    current = _score(rows, data.get('review_dir'), data.get('evaluator'))
+    if 'registry' in data:
+        current['registry'] = data['registry']
+    current['sha256'] = digest(canonical(current))
     if canonical(data) != canonical(current):
         raise ValueError('Evaluation changed since scoring')
     return current
 
 
 def _run(args):
-    data = evaluate(read_rows(args.input), args.review_dir, args.evaluator)
+    data = evaluate(read_rows(args.input), args.review_dir, args.evaluator, registry_dir=getattr(args, 'registry', None))
     with args.out.open('x', encoding='utf-8') as stream:
         stream.write(review.serialized(data))
     print(f'Wrote {args.out}', dict(Counter(r['status'] for r in data['rows'])))
 
+    if data.get('registry', {}).get('blockers'):
+        print('Advisory only.', *data['registry']['blockers'])
+        return 1
+
 
 def add_commands(sub):
+    from phase2 import registry
     score = sub.add_parser('evaluate', help='score recorded agent executions against their expected behavior')
     score.add_argument('--input', type=Path, required=True, help='execution JSONL')
     score.add_argument('--out', type=Path, required=True, help='new evaluation JSON file')
     score.add_argument('--review-dir', type=Path, help='verified agent profile report directory')
     score.add_argument('--evaluator', help='declared evaluator used in the profile')
+    registry.option(score)
     score.set_defaults(handler=_run)
     blind = sub.add_parser('export', help='prepare blind execution examples for labels or profile checks')
     blind.add_argument('--input', required=True, type=Path)
