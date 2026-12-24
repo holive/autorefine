@@ -6,38 +6,13 @@ import sys
 from pathlib import Path
 
 from phase1.judge_protocol import (
-    calibration_path, digest, load_validated_prompt, prompt_body,
-    read_utf8, receipt_path, render_prompt,
+    calibration_path, digest, headings, load_validated_prompt, prompt_body,
+    read_utf8, receipt_path, render_prompt, sections,
 )
 
 
 def read(path):
     return read_utf8(Path(path))
-
-
-def headings(text):
-    """Yield ATX heading, level and start offset outside backtick/tilde fences."""
-    fence = ''
-    for match in re.finditer(r'^(.*)$', text, re.M):
-        line = match[1].rstrip('\r')
-        if fence:
-            if re.fullmatch(r' {0,3}' + fence[0] + '{' + str(len(fence)) + r',}\s*', line):
-                fence = ''
-            continue
-        start = re.match(r' {0,3}(`{3,}|~{3,})', line)
-        if start:
-            fence = start[1]
-            continue
-        heading = re.match(r' {0,3}(#{1,6})[ \t]+', line)
-        if heading:
-            yield re.sub(r'\s+#+$', '', line.strip()), len(heading[1]), match.start()
-
-
-def sections(text):
-    entries = list(headings(text))
-    for i, (name, level, start) in enumerate(entries):
-        end = next((pos for _, n, pos in entries[i+1:] if n <= level), len(text))
-        yield name, text[start:end]
 
 
 def extract_constrained_sections(artifact_text, constraint_headings, *, exact=False):
