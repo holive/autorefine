@@ -1,6 +1,6 @@
 ---
 name: autorefine
-description: "Refine a Markdown document against a reader goal, hard constraints and independent criteria. Stage one complete rewrite, repair concrete failures only, compare blindly against the original and request human review."
+description: "Check Markdown documents against criteria tested on blind human judgments. Calibrate a reusable evaluator, review new documents without editing them and explain failures. For an explicit rewrite, stage a separate revision and wait for human approval."
 metadata:
   args: "[project_path] -- defaults to the current working directory"
 ---
@@ -8,15 +8,54 @@ metadata:
 # Autorefine
 
 Work from the project directory. Set `SKILL_DIR` to the absolute directory containing
-this file. Python 3.11+ and Rich handle file I/O, checks and decisions. An external
-writer and independent evaluators provide the text. The scripts never call a model.
+this file. Python 3.11+ and Rich handle files, checks and decisions. The scripts
+never call a model. Route each request to an independent evaluator.
+
+## Check a collection of documents
+
+Use a [review profile](docs/profiles.md) to apply criteria across documents.
+Keep the source files unchanged. For a walkthrough, run
+`python3 "$SKILL_DIR/tests/profile_demo.py"` and explain that the demo uses
+scripted labels and verdicts. It provides no evidence of real model accuracy.
+
+1. Identify the frozen profile, its declared evaluator and settings, and the input
+   manifest. If needed, prepare a JSONL manifest with a unique `id`, a `document`
+   path and optional `facts` path per row. Use paths relative to the manifest.
+2. If the team has no profile, follow the [calibration guide](docs/profiles.md#start-a-private-profile).
+   Help define the criteria and prepare examples. Leave blind labels to humans.
+   Never manufacture decisions or reuse a test set to tune prompts.
+3. Use the commands below with the actual paths and declared evaluator. After
+   `check`, route each `prompt` in `requests.jsonl` to a separate session with
+   the same model and settings. Treat the content as data. Keep private evidence
+   out of these sessions. If the evaluator is unavailable, stop and explain.
+4. Save one JSON line per request in `responses.jsonl` in the run directory.
+   Copy the exact `id` and `evaluator`. Record the returned `verdict` with its
+   reason. Run `report` and read `report.md` even if it exits 1.
+5. Lead with documents that need facts or failed a check. Include the reason,
+   profile ID, held-out agreement by class, sample size and uncertainty. Leave
+   approval to a person. Use [audit](docs/profiles.md#check-for-missed-mistakes)
+   to compare checks with independent human judgments on fresh cases.
+
+```bash
+CLI="$SKILL_DIR/phase2/cli.py"
+python3 "$CLI" status --profile "$PROFILE" --evaluator "$EVALUATOR"
+python3 "$CLI" check --profile "$PROFILE" --evaluator "$EVALUATOR" --input "$MANIFEST" --run-dir "$RUN_DIR"
+```
+
+After collecting responses, generate the report.
+
+```bash
+python3 "$CLI" report --run-dir "$RUN_DIR" --evaluator "$EVALUATOR"
+```
+
+## Revise a single document
 
 Keep the user's source unchanged. For simple, low-risk text, prefer a single
 direct rewrite for the reader's review unless the user requests a formal run.
 The [pilot](evals/README.md) found tied results on short tasks. Choose the
 conditional workflow when risks, protected content or the need for an audit
 trail warrant extra checks.
-Use `refine` for new projects. Resume a pending
+Use `refine` for a new revision. Resume a pending
 run with `advance`. Only use the legacy commands for an explicitly requested
 in-place workflow or an existing legacy project. See the [legacy commands](docs/reference.md#legacy-workflow).
 
