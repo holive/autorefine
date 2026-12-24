@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "autorefine"
 version = "0.1.0"
-description = "Calibrate Markdown reviews against human judgments and reuse the checks across documents"
+description = "Evaluate recorded agent behavior, compare versions and audit judgments against human labels"
 requires-python = ">=3.11"
 dependencies = ["rich>=13.0.0"]
 

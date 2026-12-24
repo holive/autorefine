@@ -1,6 +1,6 @@
 ---
 name: autorefine
-description: "Check Markdown documents against criteria tested on blind human judgments. Calibrate a reusable evaluator, review new documents without editing them and explain failures. For an explicit rewrite, stage a separate revision and wait for human approval."
+description: "Evaluate recorded agent executions, compare variants, and test prompt revisions on fresh cases. Apply reusable human-calibrated criteria. Also support document review and explicitly requested rewrites."
 metadata:
   args: "[project_path] -- defaults to the current working directory"
 ---
@@ -10,6 +10,27 @@ metadata:
 Work from the project directory. Set `SKILL_DIR` to the absolute directory containing
 this file. Python 3.11+ and Rich handle files, checks and decisions. The scripts
 never call a model. Route each request to an independent evaluator.
+
+## Evaluate an agent
+
+Start with [recorded executions](docs/executions.md). Use the original input,
+available context, intended behavior and actual output. Distinguish intentional
+silence from a failed run. Never fabricate executions or actual model usage.
+
+1. Use `autorefine evaluate --input runs.jsonl --out scores.json` for exact
+   behavior checks. Use `python3 "$SKILL_DIR/phase2/cli.py"` in place of
+   `autorefine` when running directly from a checkout.
+2. For criteria requiring judgment, [export blind examples](docs/executions.md#add-a-human-calibrated-criterion)
+   and use a profile calibrated on separate agent executions. Report which
+   checks were deterministic and which relied on a calibrated evaluator.
+3. [Compare](docs/comparison.md) variants using the same cases, criteria and
+   rounds. Report regressions, unresolved checks, variability and measured
+   resource use. Include limits on coverage. For Cue use `cue-import`.
+4. When asked to [improve instructions](docs/improvement.md), diagnose only
+   development failures. Freeze the prompt pair and fresh cases before testing.
+   Arrange actual executions through the authorized agent environment. If those
+   outputs are unavailable, report what remains untested. Keep changes staged
+   for a human decision.
 
 ## Check a collection of documents
 
