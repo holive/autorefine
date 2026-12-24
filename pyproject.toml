@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "autorefine"
 version = "0.1.0"
-description = "File-based, human-reviewed Markdown refinement"
+description = "Calibrate Markdown reviews against human judgments and reuse the checks across documents"
 requires-python = ">=3.11"
 dependencies = ["rich>=13.0.0"]
 
@@ -16,6 +16,7 @@ test = ["pexpect>=4"]
 packages = ["phase1", "phase2"]
 
 [project.scripts]
+autorefine = "phase2.cli:main"
 autorefine-label = "phase1:label"
 autorefine-validate = "phase1:validate"
 autorefine-run = "phase2.run:main"

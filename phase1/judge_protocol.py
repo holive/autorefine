@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 VERSION = 1
+DOCUMENT_VERSION = 2
 TEXT_SLOT = re.compile(r"(?m)^\{TEXT\}(?=\r?$)")
 FRONTMATTER = re.compile(r"\A---\r?\n.*?^---\r?\n(?:\r?\n)*", re.M | re.S)
 
@@ -23,32 +24,76 @@ def read_utf8(path: Path) -> str:
     return path.read_bytes().decode("utf-8")
 
 
+def unique_fields(pairs: list) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return result
+
+
+def document_input(text: str, facts: str) -> str:
+    """Use the exact same data boundary for demonstration, validation and reuse."""
+    if not isinstance(text, str) or not text.strip() or not isinstance(facts, str):
+        raise ValueError("Supply non-empty document text and string facts")
+    return json.dumps({"facts": facts, "text": text}, ensure_ascii=False)
+
+
+def normalized_document(text: str) -> str:
+    """Ignore ordinary Markdown formatting when checking for repeated examples."""
+    return " ".join(re.findall(r"[^\W_]+", text.casefold())) or text.strip()
+
+
+def document_key(text: str) -> str:
+    return digest(normalized_document(text))
+
+
+def fact_key(text: str) -> str:
+    """Deduplicate equivalent fact files without conflating signs, units or case."""
+    return digest(text.replace("\r\n", "\n").strip())
+
+
 def prompt_body(text: str) -> str:
     return FRONTMATTER.sub("", text, count=1)
 
 
-def load_dimension_definition(dimensions_path: Path, dimension: str) -> str:
-    """Return the exact configured section for one named judge."""
-    in_judges = False
-    definition = []
-    for line in read_utf8(dimensions_path).splitlines():
-        heading = line.strip()
-        if heading.startswith("## "):
-            if in_judges:
-                break
-            in_judges = heading == "## LLM Judge Dimensions"
-        if not in_judges:
+def headings(text):
+    """Yield ATX heading, level and start offset outside backtick/tilde fences."""
+    fence = ''
+    for match in re.finditer(r'^(.*)$', text, re.M):
+        line = match[1].rstrip('\r')
+        if fence:
+            if re.fullmatch(r' {0,3}' + fence[0] + '{' + str(len(fence)) + r',}\s*', line):
+                fence = ''
             continue
-        if heading.startswith("### "):
-            if definition:
-                break
-            if heading[4:].strip() == dimension:
-                definition.append(line)
-        elif definition:
-            definition.append(line)
-    if len(definition) < 2 or not any(line.strip() for line in definition[1:]):
-        raise ValueError(f"No definition for {dimension} in {dimensions_path}")
-    return "\n".join(definition).strip()
+        start = re.match(r' {0,3}(`{3,}|~{3,})', line)
+        if start:
+            fence = start[1]
+            continue
+        heading = re.match(r' {0,3}(#{1,6})[ \t]+', line)
+        if heading:
+            yield re.sub(r'\s+#+$', '', line.strip()), len(heading[1]), match.start()
+
+
+def sections(text):
+    entries = list(headings(text))
+    for i, (name, level, start) in enumerate(entries):
+        end = next((pos for _, n, pos in entries[i+1:] if n <= level), len(text))
+        yield name, text[start:end]
+
+
+def load_dimension_definition(dimensions_path: Path, dimension: str) -> str:
+    """Read complete judge definitions using the same fenced sections as CLI checks."""
+    group = None
+    for heading, block in sections(read_utf8(dimensions_path)):
+        if heading.startswith(("## ", "# ")):
+            group = heading
+        if group == "## LLM Judge Dimensions" and heading.startswith("### ") and heading[4:].strip() == dimension:
+            # Preserve the line ending normalization used by previous receipts.
+            lines = block.splitlines()
+            if any(line.strip() for line in lines[1:]):
+                return "\n".join(lines).strip()
+            break
+    raise ValueError(f"No definition for {dimension} in {dimensions_path}")
 
 
 def render_prompt(body: str, text: str, context: str = "") -> str:
@@ -94,6 +139,7 @@ def recorded_evidence(state: dict, calibration_hash: str) -> dict[str, str]:
 
 def load_validated_prompt(
     prompt_path: Path, context: str = "", dimensions_path: Path = Path("examples/dimensions.md"),
+    *, evaluator: str | None = None,
 ) -> tuple[str, dict]:
     """Load a judge only when its approval still matches its calibration run."""
     try:
@@ -108,7 +154,8 @@ def load_validated_prompt(
         definition_hash = digest(load_dimension_definition(dimensions_path, prompt_path.stem))
         evidence = recorded_evidence(state, digest(state_text))
         if not (
-            receipt["version"] == state["version"] == VERSION
+            receipt["version"] == state["version"] == (VERSION if evaluator is None else DOCUMENT_VERSION)
+            and receipt.get("evaluator") == state.get("evaluator") == evaluator
             and receipt["dimension"] == state["dimension"] == prompt_path.stem
             and receipt["prompt_sha256"] == state["dev_pass"]["prompt_sha256"] == body_hash
             and all(state["requests"][part]["prompt_sha256"] == body_hash for part in ("dev", "test"))
