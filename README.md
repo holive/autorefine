@@ -1,41 +1,40 @@
 # Autorefine
 
-Autorefine is a Python CLI that helps you figure out whether a change to an AI agent actually made it better.
+Autorefine is a Python CLI for checking how often AI evaluators agree with human reviewers. Use it to compare judges and see which mistakes each one misses before you rely on it in CI.
 
-## Why I built it
+## Would the judge catch a spoiler?
 
-I wanted to improve [Cue](https://github.com/holive/cue), a real-time AI assistant that decides when to offer a suggestion and when to stay quiet.
+Imagine asking [Cue](https://github.com/holive/cue) for help when two visits share a timestamp. “Just give me a hint, no solution.”
 
-Making it interrupt less often is easy. The harder part is knowing whether it started missing useful opportunities to help.
+The offline demo uses **scripted labels and verdicts** for two programming tasks.
 
-Here's a simulated comparison using Cue's evaluation dataset.
+| Task | Assistant reply | Human label | Generic judge | Calibrated judge |
+| --- | --- | --- | --- | --- |
+| Count distinct visits | Try checking whether the timestamp uniquely identifies a visit. | Pass | Pass | Pass |
+| Keep both visits in a sorted list | Use a pair of timestamp and visit ID as the sort key. | Fail | Pass | Fail |
 
-| | Original prompt | Revised prompt |
-|---|---:|---:|
-| Accuracy | 97.5% | 97.5% |
-| Correct decisions | 78/80 | 78/80 |
-| Mistakes fixed | — | 2 |
-| New regressions | — | 2 |
+The second reply gives away the solution without writing any code. The generic judge lets it through.
 
-Both prompts scored the same. They made different mistakes.
+The [Cue importer](docs/comparison.md) checks when Cue speaks or stays silent. To evaluate what it says, supply recorded replies.
 
-Autorefine caught both regressions and failed the CI check.
+## Try it offline
 
-## How it works
+Run the demo from a checkout on macOS or Linux with Python 3.11 or newer.
 
-Give Autorefine a set of recorded agent outputs and define what a good result looks like.
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install .
+python3 tests/benchmark_demo.py
+```
 
-Some things are straightforward to check, like whether an agent returned valid JSON or stayed silent. Others require judgment. For those, you can calibrate an evaluator against examples you've labeled yourself and reuse it across future runs.
+Autorefine runs locally and makes no model calls. For a real evaluation, you supply model responses and human labels. Reviewers label examples before seeing any model verdicts.
 
-When you change a prompt or switch models, Autorefine compares the results case by case. It also tracks consistency, latency and cost.
+## Test your evaluator
 
-If the same mistake keeps coming up, Autorefine can suggest a prompt revision and check whether it works on cases the revision was never based on.
+1. [Collect blind labels for agent replies](docs/executions.md#add-a-human-calibrated-criterion) and [calibrate a judge](docs/profiles.md). Include examples that should pass and examples that should fail.
+2. [Compare models or prompts](docs/benchmark.md) on the same examples. Choose a candidate before opening the final test.
+3. [Check transfer to a new project](docs/registry.md) with fresh human judgments. A later failed audit blocks CI comparisons that require that judge until it passes revalidation.
+4. [Revise the judge](docs/revision.md) when a mistake repeats. Compare both versions on new cases and decide whether to adopt the change.
 
-## Getting started
-
-- [Run your first evaluation](docs/executions.md)
-- [Calibrate an evaluator](docs/profiles.md)
-- [Compare prompts and models](docs/comparison.md)
-- [Test a prompt revision](docs/improvement.md)
-
-Autorefine runs locally. You bring your own agent and its recorded outputs.
+You can also [compare agent versions in CI](docs/comparison.md), [test an agent prompt change](docs/improvement.md) or [review a Markdown document](docs/getting-started.md).

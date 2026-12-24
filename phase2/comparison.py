@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import mean
 
-from phase2 import executions
+from phase2 import executions, registry
 from phase2.review import cell
 
 
@@ -87,12 +87,13 @@ def _changes(control, candidate):
 
 
 def compare(data, baseline, *, max_regressions=0, min_pass_rate=0.0, max_latency_ms=None,
-            max_tokens=None, max_cost_usd=None):
+            max_tokens=None, max_cost_usd=None, registry_dir=None, prior=None):
     """Compare verified executions. A regression budget counts distinct case-round pairs."""
     limits = dict(latency_ms=max_latency_ms, tokens=max_tokens, cost_usd=max_cost_usd)
     if (type(max_regressions) is not int or max_regressions < 0 or not 0 <= min_pass_rate <= 1 or
             any(v is not None and (not math.isfinite(v) or v < 0) for v in limits.values())):
         raise ValueError('Use a nonnegative integer regression budget, nonnegative means and a pass rate between 0 and 1')
+    receipt = registry.assess(data, registry_dir, prior=prior)
     groups = _pairs(data['rows'], baseline)
     summaries = {name: _summary(group.values()) for name, group in sorted(groups.items())}
     comparisons = {}
@@ -100,7 +101,7 @@ def compare(data, baseline, *, max_regressions=0, min_pass_rate=0.0, max_latency
         if name == baseline:
             continue
         change = _changes(groups[baseline], groups[name])
-        violations = []
+        violations = list(receipt['blockers']) if receipt else []
         failures = {(item['case_id'], item['round']) for item in change['criterion_regressions']}
         if len(failures) > max_regressions:
             violations.append(f'{len(failures)} case-rounds lost a criterion pass (limit {max_regressions})')
@@ -119,11 +120,15 @@ def compare(data, baseline, *, max_regressions=0, min_pass_rate=0.0, max_latency
             elif stats['mean'] > limit:
                 violations.append(f'Mean {field} exceeds {limit}')
         comparisons[name] = dict(**change, violations=violations)
-    return dict(version=1, baseline=baseline, split=data['rows'][0]['split'],
+    result = dict(version=1, baseline=baseline, split=data['rows'][0]['split'],
                 profile_id=data['profile_id'], evaluation_sha256=data['sha256'], variants=summaries, comparisons=comparisons,
                 limits=dict(max_regressions=max_regressions, min_pass_rate=min_pass_rate,
                             maximum_means=limits),
                 ok=not any(x['violations'] for x in comparisons.values()))
+
+    if receipt:
+        result['registry'] = receipt
+    return result
 
 
 def markdown(result):
@@ -148,6 +153,10 @@ def markdown(result):
             criteria.append(f"| {cell(name)} | {cell(criterion)} | {c['passed']}/{c['total']} | "
                             f"{c['failed']} | {c['needs_human']} |")
     lines.extend(criteria)
+    if 'registry' in result:
+        receipt = result['registry']
+        lines.extend(['', 'Evaluator · ' + receipt['status'] + ' · ' +
+                      ' / '.join(cell(v) for v in receipt['pin']['scope'].values())])
     for name, changes in result['comparisons'].items():
         lines.extend(['', f'## {cell(name)}', '',
                       f"{len(changes['gains'])} overall gains · {len(changes['regressions'])} overall regressions", ''])
@@ -162,7 +171,7 @@ def run(args):
     result = compare(executions.load_evaluation(args.input), args.baseline,
                      max_regressions=args.max_regressions, min_pass_rate=args.min_pass_rate,
                      max_latency_ms=args.max_latency_ms, max_tokens=args.max_tokens,
-                     max_cost_usd=args.max_cost_usd)
+                     max_cost_usd=args.max_cost_usd, registry_dir=getattr(args, 'registry', None))
     folder = args.run_dir
     folder.mkdir(mode=0o700, parents=True)
     (folder / '.gitignore').write_text('*\n')
@@ -181,4 +190,5 @@ def add_commands(sub):
     parser.add_argument('--min-pass-rate', type=float, default=0.0)
     for metric in ('latency-ms', 'tokens', 'cost-usd'):
         parser.add_argument('--max-' + metric, type=float, help='maximum candidate mean, requires full coverage')
+    registry.option(parser)
     parser.set_defaults(handler=run)

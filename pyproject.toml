@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "autorefine"
 version = "0.1.0"
-description = "Evaluate recorded agent behavior, compare versions and audit judgments against human labels"
+description = "Compare AI evaluators against blind human labels and audit their performance on new projects"
 requires-python = ">=3.11"
 dependencies = ["rich>=13.0.0"]
 
