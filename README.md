@@ -1,29 +1,41 @@
 # Autorefine
 
-Autorefine helps AI agents rewrite and review Markdown documents. Give your agent a draft and a goal for the reader. You can also supply verified facts and mark sections to keep unchanged.
+Autorefine is a Python CLI that helps you figure out whether a change to an AI agent actually made it better.
 
-The agent edits a separate copy and fixes specific problems an independent reviewer finds. A second reviewer compares both versions without knowing which is new. Only a revision the reviewer prefers goes to you for approval. Your original stays intact.
+## Why I built it
 
-For example, a visitor needs a copy of a record. The office confirms that desk 4 handles requests. The fee statement must stay exactly as written.
+I wanted to improve [Cue](https://github.com/holive/cue), a real-time AI assistant that decides when to offer a suggestion and when to stay quiet.
 
-| Before | After |
-| --- | --- |
-| Ask for a copy. | Ask for a copy **at desk 4**. |
-| Free of charge. | Free of charge. |
+Making it interrupt less often is easy. The harder part is knowing whether it started missing useful opportunities to help.
 
-## Try it with an agent
+Here's a simulated comparison using Cue's evaluation dataset.
 
-1. Open this repository in an AI agent that can run Python and ask other agents to review its work.
-2. Follow the [setup guide](docs/getting-started.md#setup) to install the tools.
-3. Paste this prompt into the agent’s chat.
+| | Original prompt | Revised prompt |
+|---|---:|---:|
+| Accuracy | 97.5% | 97.5% |
+| Correct decisions | 78/80 | 78/80 |
+| Mistakes fixed | — | 2 |
+| New regressions | — | 2 |
 
-```text
-Follow SKILL.md and run the records office example in docs/getting-started.md.
-Make sure a first-time visitor knows what to ask for and where to go.
-Keep the Terms section unchanged. Show me both versions, explain what
-the reviewers found and wait for my decision.
-```
+Both prompts scored the same. They made different mistakes.
 
-For simple edits, one rewrite may be enough. In our [ten-task pilot](evals/README.md), an AI reader answered just as many questions correctly after one rewrite as after the longer workflows.
+Autorefine caught both regressions and failed the CI check.
 
-[Use your own document](docs/getting-started.md#use-your-own-document) · [Checks and commands](docs/reference.md) · [Agent instructions](SKILL.md)
+## How it works
+
+Give Autorefine a set of recorded agent outputs and define what a good result looks like.
+
+Some things are straightforward to check, like whether an agent returned valid JSON or stayed silent. Others require judgment. For those, you can calibrate an evaluator against examples you've labeled yourself and reuse it across future runs.
+
+When you change a prompt or switch models, Autorefine compares the results case by case. It also tracks consistency, latency and cost.
+
+If the same mistake keeps coming up, Autorefine can suggest a prompt revision and check whether it works on cases the revision was never based on.
+
+## Getting started
+
+- [Run your first evaluation](docs/executions.md)
+- [Calibrate an evaluator](docs/profiles.md)
+- [Compare prompts and models](docs/comparison.md)
+- [Test a prompt revision](docs/improvement.md)
+
+Autorefine runs locally. You bring your own agent and its recorded outputs.
