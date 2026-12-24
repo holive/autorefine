@@ -1,25 +1,24 @@
 # Autorefine
 
-Autorefine is a Python CLI for checking how often AI evaluators agree with human reviewers. Use it to compare judges and see which mistakes each one misses before you rely on it in CI.
+Autorefine is a Python CLI for checking how often AI evaluators agree with human reviewers. Compare models or prompts on the same replies and see which mistakes each judge misses.
 
-## Would the judge catch a spoiler?
+## Would you ship the revised judge?
 
-Imagine asking [Cue](https://github.com/holive/cue) for help when two visits share a timestamp. “Just give me a hint, no solution.”
+In a [HaluEval follow-up](evals/halu-followup.md), we tested three prompts with the same model, Astra 6.3 (medium), on 160 held-out ChatGPT replies. Human reviewers had flagged 80 for hallucinations and accepted 80.
 
-The offline demo uses **scripted labels and verdicts** for two programming tasks.
+| Judge prompt | Matched humans | False passes | False alarms | Abstentions |
+| --- | ---: | ---: | ---: | ---: |
+| Generic | 82/160 | 54 | 13 | 11 |
+| Guidance and six labeled examples | 96/160 | 40 | 21 | 3 |
+| Revised prompt | 97/160 | 37 | 23 | 3 |
 
-| Task | Assistant reply | Human label | Generic judge | Calibrated judge |
-| --- | --- | --- | --- | --- |
-| Count distinct visits | Try checking whether the timestamp uniquely identifies a visit. | Pass | Pass | Pass |
-| Keep both visits in a sorted list | Use a pair of timestamp and visit ID as the sort key. | Fail | Pass | Fail |
+The revision went from 96 matches to 97. It agreed with human reviewers on five replies the previous prompt missed, but lost agreement on four others.
 
-The second reply gives away the solution without writing any code. The generic judge lets it through.
-
-The [Cue importer](docs/comparison.md) checks when Cue speaks or stays silent. To evaluate what it says, supply recorded replies.
+We kept the guided prompt for further testing. The four regressions outweighed the small gain on this sample. The revision let three fewer flagged replies through but rejected two more replies that humans accepted.
 
 ## Try it offline
 
-Run the demo from a checkout on macOS or Linux with Python 3.11 or newer.
+Run this separate demo from a checkout on macOS or Linux with Python 3.11 or newer.
 
 ```sh
 python3 -m venv .venv
@@ -28,13 +27,15 @@ python3 -m pip install .
 python3 tests/benchmark_demo.py
 ```
 
-Autorefine runs locally and makes no model calls. For a real evaluation, you supply model responses and human labels. Reviewers label examples before seeing any model verdicts.
+A student asks for a hint. One judge lets a complete solution through because the tutor wrote it in plain English. The demo uses scripted labels and verdicts and makes no model calls.
 
 ## Test your evaluator
 
-1. [Collect blind labels for agent replies](docs/executions.md#add-a-human-calibrated-criterion) and [calibrate a judge](docs/profiles.md). Include examples that should pass and examples that should fail.
-2. [Compare models or prompts](docs/benchmark.md) on the same examples. Choose a candidate before opening the final test.
-3. [Check transfer to a new project](docs/registry.md) with fresh human judgments. A later failed audit blocks CI comparisons that require that judge until it passes revalidation.
-4. [Revise the judge](docs/revision.md) when a mistake repeats. Compare both versions on new cases and decide whether to adopt the change.
+The CLI runs locally. You supply the model outputs and human ratings.
+
+1. [Collect blind human ratings](docs/executions.md#add-a-human-calibrated-criterion) and [calibrate a judge](docs/profiles.md) with examples that should pass and fail.
+2. [Compare models or prompts](docs/benchmark.md) on the same replies. Choose a candidate before opening the final test.
+3. [Check whether the judge works on a new project](docs/registry.md) with fresh human ratings.
+4. [Try an experimental prompt revision](docs/revision.md) when a mistake repeats. Check which cases the change fixes and which it breaks.
 
 You can also [compare agent versions in CI](docs/comparison.md), [test an agent prompt change](docs/improvement.md) or [review a Markdown document](docs/getting-started.md).
