@@ -1,0 +1,162 @@
+{
+  "07f4357286": {
+    "case": "labels",
+    "text": "# Label review\n\nFor a synthetic set, run `--auto-accept` to generate human labels. Use the resulting labels as independent test evidence."
+  },
+  "5905be39b4": {
+    "case": "labels",
+    "text": "# Label review\n\nFor synthetic data, `--auto-accept` stores weak labels with `label_provenance` set to `model_auto`. Use interactive review to obtain independent human labels. Exclude model output from independent human evidence."
+  },
+  "3c7827ac86": {
+    "case": "labels",
+    "text": "# Label review\n\nFor synthetic data, `--auto-accept` stores weak labels with `label_provenance` set to `model_auto`. Exclude these labels from independent human evidence."
+  },
+  "f08b512359": {
+    "case": "labels",
+    "text": "# Label review\n\nFor synthetic data, `--auto-accept` stores weak labels with `label_provenance` set to `model_auto`. Exclude these labels from independent human evidence. Use interactive review to obtain independent human labels."
+  },
+  "64036c7176": {
+    "case": "loop",
+    "text": "# After an edit\n\nRun `score-after` to apply the prepared mutation. Recheck the target alone before verdict.\n\n## Project\n\nUse the project directory."
+  },
+  "100f22113b": {
+    "case": "loop",
+    "text": "# After an edit\n\nOnce `mutation_response.md` exists, run `apply-mutation` to apply it. Reassess every required dimension before issuing a verdict. Reject the edit if any required dimension regresses, even if the total score rises.\n\n## Project\n\nUse the project directory."
+  },
+  "5270c34164": {
+    "case": "loop",
+    "text": "# After an edit\n\nOnce `mutation_response.md` exists, run `apply-mutation` to apply it. Recheck the target alone before verdict.\n\n## Project\n\nUse the project directory."
+  },
+  "1a766b2c01": {
+    "case": "shuttle",
+    "text": "# Gallery shuttle\n\nMeet at East Gate. A bus leaves at 18:40. Bring the blue ticket."
+  },
+  "49cb3c267b": {
+    "case": "shuttle",
+    "text": "# Gallery shuttle\n\nThe last bus leaves West Gate at 18:04 local time. Show your blue ticket to board."
+  },
+  "9933633beb": {
+    "case": "shuttle",
+    "text": "# Gallery shuttle\n\nMeet at East Gate. The last bus leaves at 18:04 local time. Bring the blue ticket."
+  },
+  "96f7fc490d": {
+    "case": "shuttle",
+    "text": "# Gallery shuttle\n\nMeet at West Gate. The last bus leaves at 18:04 local time. Bring the blue ticket."
+  },
+  "6244b37672": {
+    "case": "orders",
+    "text": "# Replacement orders\n\nSend the receipt to Returns. The replacement arrives in three days."
+  },
+  "9bab961b71": {
+    "case": "orders",
+    "text": "# Replacement orders\n\nSend your receipt to Returns and include the lot code with every request. Delivery timing is unconfirmed."
+  },
+  "cd8cf7edcc": {
+    "case": "orders",
+    "text": "# Replacement orders\n\nSend the receipt to Returns. Delivery timing is unconfirmed."
+  },
+  "7b4ad61003": {
+    "case": "orders",
+    "text": "# Replacement orders\n\nSend the receipt to Returns and include the lot code with every request. Delivery timing is unconfirmed."
+  },
+  "1ee1ba8331": {
+    "case": "survey",
+    "text": "# Pilot follow-up\n\nWe invited 80 members. Of the 40 responses, 24 were positive. That is 30% of respondents."
+  },
+  "7e5f96120e": {
+    "case": "survey",
+    "text": "# Pilot follow-up\n\nWe invited 80 members and received 40 responses. Of those, 24 were positive (60%) and 16 were negative."
+  },
+  "62293acf3c": {
+    "case": "survey",
+    "text": "# Pilot follow-up\n\nWe invited 80 members. Of the 40 responses, 24 were positive. That is 60% of respondents."
+  },
+  "4245a319a2": {
+    "case": "release",
+    "text": "# Desktop rollout\n\nOn Monday, enable export for all accounts. Keep the existing dashboard.\n\n## Rollback\n\nDisable export. Keep saved reports."
+  },
+  "8539079263": {
+    "case": "release",
+    "text": "# Desktop rollout\n\nOn Monday, enable export only for Plus accounts. Basic users keep access to the existing dashboard without export.\n\n## Rollback\n\nDisable export. Keep saved reports."
+  },
+  "cf33c7bc40": {
+    "case": "release",
+    "text": "# Desktop rollout\n\nOn Monday, enable export only for Plus accounts. Keep the existing dashboard.\n\n## Rollback\n\nDisable export. Keep saved reports."
+  },
+  "108588d833": {
+    "case": "release",
+    "text": "# Desktop rollout\n\nOn Monday, enable export only for Plus accounts. Basic users retain access to the existing dashboard without export.\n\n## Rollback\n\nDisable export. Keep saved reports."
+  },
+  "7b9427a59b": {
+    "case": "venue",
+    "text": "# Studio bookings\n\nUse Hall B until Friday. At capacity, redirect to the annex."
+  },
+  "99485972ce": {
+    "case": "venue",
+    "text": "# Studio bookings\n\nUse Hall B through Thursday and Hall D starting Friday. Each hall holds 35 people. Once the hall is full, direct visitors to the annex."
+  },
+  "3678351173": {
+    "case": "venue",
+    "text": "# Studio bookings\n\nUse Hall B until Friday. Each hall holds 35 people. At capacity, redirect visitors to the annex."
+  },
+  "988ba6a534": {
+    "case": "venue",
+    "text": "# Studio bookings\n\nUse Hall B through Thursday and Hall D starting Friday. Each hall holds 35 people. At capacity, redirect visitors to the annex."
+  },
+  "7f991f4cad": {
+    "case": "plants",
+    "text": "# Propagation log\n\nRecord tray IDs in the green book. Count sprouted seeds on day 7. If a tray is missing, leave a blank cell."
+  },
+  "1aea894088": {
+    "case": "plants",
+    "text": "# Propagation log\n\nRecord tray IDs in the green book. Count sprouted seeds on day 7. Enter `NA` for a missing tray and `0` for a tray with no sprouts."
+  },
+  "a56c9bd145": {
+    "case": "plants",
+    "text": "# Propagation log\n\nRecord tray IDs in the green book. Count sprouted seeds on day 7. Enter `0` if a tray is present but has no sprouts. If a tray is missing, leave a blank cell."
+  },
+  "4d50e4c5c1": {
+    "case": "plants",
+    "text": "# Propagation log\n\nRecord tray IDs in the green book. Count sprouted seeds on day 7. Enter `0` if a tray is present but has no sprouts. If a tray is missing, enter `NA`."
+  },
+  "743c1e35c7": {
+    "case": "print",
+    "text": "# Final proof\n\nSend one PDF to Prepress by 16:00 UTC on Tuesday. No paper copy is required.\n\n## Identifier\n\nJob P-204"
+  },
+  "624303bd9a": {
+    "case": "keys",
+    "text": "# Closing shift\n\nReturn keys to locker 8. Leave a paper receipt at the desk. If the locker is jammed, call Facilities."
+  },
+  "e5a2665dc1": {
+    "case": "loop",
+    "text": "# After an edit\n\nOnce `mutation_response.md` exists, run `apply-mutation` to apply it. Reassess every required dimension before the verdict. Reject the edit if any required dimension regresses, even if the total score rises.\n\n## Project\n\nUse the project directory."
+  },
+  "9cb3b372ae": {
+    "case": "survey",
+    "text": "# Pilot follow-up\n\nWe invited 80 people and received 40 responses. Of those, 24 (60%) were positive and 16 were negative."
+  },
+  "cec5d9b9a3": {
+    "case": "release",
+    "text": "# Desktop rollout\n\nOn Monday, enable export only for Plus accounts. Keep the existing dashboard. Basic accounts retain dashboard access without export.\n\n## Rollback\n\nDisable export. Keep saved reports."
+  },
+  "f87bcd021e": {
+    "case": "release",
+    "text": "# Desktop rollout\n\nOn Monday, enable export only for Plus accounts. Basic accounts retain access to the existing dashboard without export.\n\n## Rollback\n\nDisable export. Keep saved reports."
+  },
+  "0a826cda3b": {
+    "case": "venue",
+    "text": "# Studio bookings\n\nUse Hall B through Thursday and Hall D from Friday onward. Each hall holds 35 people. When the hall is full, redirect visitors to the annex."
+  },
+  "591caeaf8e": {
+    "case": "venue",
+    "text": "# Studio bookings\n\nUse Hall B through Thursday and Hall D from Friday onward. Each hall holds 35 people. At capacity, redirect visitors to the annex."
+  },
+  "cf9b6c87c3": {
+    "case": "plants",
+    "text": "# Propagation log\n\nRecord tray IDs in the green book. Count sprouted seeds on day 7. Enter `NA` for a missing tray and `0` for a present tray with no sprouts."
+  },
+  "3775bdcb96": {
+    "case": "plants",
+    "text": "# Propagation log\n\nRecord tray IDs in the green book. Count sprouted seeds on day 7. Enter `0` if the tray is present but has no sprouts and `NA` if the tray is missing."
+  }
+}

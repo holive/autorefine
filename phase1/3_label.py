@@ -7,6 +7,7 @@ a dimension if they contain at least one keyword match. no hardcoded domain term
 """
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -270,8 +271,9 @@ def label_real_excerpts(
     )
 
     # resume support: skip already-labeled (text, dimension) pairs
-    existing = load_existing_labels(output_path)
-    labeled_pairs = {(e["text"], e["dimension"]) for e in existing if "text" in e and "dimension" in e}
+    existing = [e for e in load_existing_labels(output_path)
+                if e.get("label_provenance") == "human_blind"]
+    labeled_pairs = {(e["text"], e["dimension"]) for e in existing}
     pass_count = sum(1 for e in existing if e.get("human_label") == "PASS")
     fail_count = sum(1 for e in existing if e.get("human_label") == "FAIL")
     skip_count = 0
@@ -365,11 +367,12 @@ def label_real_excerpts(
                         "human_label": label,
                         "critique": critique,
                         "source": "real",
-                        "label_provenance": "human",
+                        "label_provenance": "human_blind",
                         "model_label": None,
                         "model_reason": None
                     }
                     save_label(output_path, label_data)
+                    labeled_pairs.add((excerpt["text"], dim_name))
                     break
 
             if quit_requested:
@@ -396,17 +399,18 @@ def label_synthetic_examples(
     output_path: Path,
     merge_with_real: Optional[Path] = None
 ):
-    """interactive labeling for synthetic examples.
-
-    A label entered by the reviewer is recorded as human provenance.  This is
-    intentionally separate from the model suggestion shown alongside it.
-    """
-    all_examples = examples  # keep full list for per-dimension counting
-    # resume support: skip already-labeled examples
-    existing = load_existing_labels(output_path)
+    """Collect reference labels without showing model suggestions."""
+    by_pair = {(ex["dimension"], ex["text"]): ex for ex in examples}
+    existing = [e for e in load_existing_labels(output_path)
+                if e.get("label_provenance") == "human_blind"
+                and (e["dimension"], e["text"]) in by_pair]
+    done = {(e["dimension"], e["text"]) for e in existing}
+    all_examples = list(by_pair.values())
+    # Model-generators may group their examples by expected label.
+    order = sorted(by_pair, key=lambda pair: hashlib.sha256(json.dumps(pair).encode()).digest())
+    examples = [by_pair[pair] for pair in order if pair not in done]
     already_done = len(existing)
     if already_done > 0:
-        examples = examples[already_done:]
         console.print(f"\n[bold cyan]resuming synthetic example labeling[/bold cyan]")
         console.print(f"  already labeled: {already_done}, remaining: {len(examples)}\n")
     else:
@@ -418,8 +422,6 @@ def label_synthetic_examples(
     pass_count = sum(1 for e in existing if e.get("human_label") == "PASS")
     fail_count = sum(1 for e in existing if e.get("human_label") == "FAIL")
     skip_count = 0
-    agreements = sum(1 for e in existing if e.get("human_label") == e.get("model_label"))
-    disagreements = sum(1 for e in existing if e.get("human_label") and e.get("human_label") != e.get("model_label"))
     skip_tracker: Dict[str, int] = {}
     dim_lookup = {d["name"]: d for d in dimensions}
 
@@ -436,16 +438,13 @@ def label_synthetic_examples(
     console.print(
         "[bold]What you're doing:[/bold] judge each excerpt against the dimension's rule.\n"
         "Read the text, read the rule, decide: does it satisfy the rule?\n\n"
-        "[bold]The model's opinion is shown AFTER you label[/bold], so it won't\n"
-        "bias your judgment. Disagreements are the most valuable data.\n"
+        "Model suggestions are hidden during this review.\n"
     )
 
     for example in examples:
         current += 1
         dimension = example["dimension"]
         text = example["text"]
-        model_label = example["model_label"]
-        model_reason = example["model_reason"]
 
         # track skips per dimension
         if dimension not in skip_tracker:
@@ -508,19 +507,6 @@ def label_synthetic_examples(
                 # get critique
                 critique = Prompt.ask("  [dim]why? (1-2 sentences)[/dim]", default="").strip()
 
-                # reveal model opinion after user labels
-                if label == model_label:
-                    agreements += 1
-                    console.print(f"  [dim]model agreed: {model_label} -- {model_reason}[/dim]")
-                else:
-                    disagreements += 1
-                    console.print(
-                        f"\n  [bold yellow]<< DISAGREEMENT >>[/bold yellow] "
-                        f"you said [bold]{label}[/bold], model said [bold]{model_label}[/bold]\n"
-                        f"  [dim]model reason: {model_reason}[/dim]\n"
-                        f"  [dim](disagreements are the most valuable training data)[/dim]"
-                    )
-
                 # update counts
                 if label == "PASS":
                     pass_count += 1
@@ -535,16 +521,14 @@ def label_synthetic_examples(
                     "human_label": label,
                     "critique": critique,
                     "source": "synthetic",
-                    "label_provenance": "human",
-                    "model_label": model_label,
-                    "model_reason": model_reason
+                    "label_provenance": "human_blind",
+                    "model_label": example.get("model_label"),
+                    "model_reason": example.get("model_reason"),
                 }
                 save_label(output_path, label_data)
                 break
 
         # show session stats with per-dimension progress
-        total_labeled = pass_count + fail_count
-        agreement_pct = int((agreements / total_labeled * 100)) if total_labeled > 0 else 0
         dim_progress = "  ".join(
             f"{d} {dim_labeled.get(d, 0)}/{dim_totals[d]}"
             for d in dim_totals
@@ -552,8 +536,7 @@ def label_synthetic_examples(
         console.print(
             f"\n[dim]{current}/{total} | "
             f"[green]P[/green] {pass_count}  [red]F[/red] {fail_count}  "
-            f"[yellow]>>[/yellow] {skip_count} | "
-            f"agree {agreement_pct}%\n"
+            f"[yellow]>>[/yellow] {skip_count}\n"
             f"  {dim_progress}[/dim]\n"
         )
 
@@ -720,10 +703,10 @@ def batch_label_real(
             label_data = {
                 "text": excerpt["text"],
                 "dimension": dim["name"],
-                "human_label": label_str,
+                "label": label_str,
                 "critique": critique,
                 "source": "real",
-                "label_provenance": "human",
+                "label_provenance": "batch_unverified",
                 "model_label": None,
                 "model_reason": None,
             }
@@ -905,7 +888,7 @@ def assisted_label_real(
                     "human_label": label,
                     "critique": critique,
                     "source": "real",
-                    "label_provenance": "human_adjudicated",
+                    "label_provenance": "human_assisted_override",
                     "model_label": ml,
                     "model_reason": mr,
                 }
@@ -935,7 +918,7 @@ def assisted_label_real(
                             "human_label": label,
                             "critique": critique,
                             "source": "real",
-                            "label_provenance": "human",
+                            "label_provenance": "human_assisted_session",
                             "model_label": None,
                             "model_reason": None,
                         }
@@ -1000,7 +983,7 @@ def main():
         "--batch",
         type=Path,
         default=None,
-        help="(real only) path to JSON file with pre-computed labels. "
+        help="(real only) path to JSON file with weak, pre-computed labels. "
              "format: [{\"dimension\": \"...\", \"heading\": \"...\", \"label\": \"PASS|FAIL\", \"critique\": \"...\"}]. "
              "use --dry-run first to see which pairs will be presented."
     )
@@ -1015,7 +998,7 @@ def main():
         action="store_true",
         help="(real only) assisted labeling: first run generates prelabel request "
              "file, then an external model pre-labels, then second run enters "
-             "review mode with Enter-to-accept for obvious cases."
+             "review mode with Enter-to-accept. Assisted labels are for development only."
     )
 
     args = parser.parse_args()
@@ -1032,8 +1015,6 @@ def main():
 
     # parse dimensions (returns list of dicts with keywords)
     dimensions = parse_dimensions(args.dimensions)
-    dim_names = [d["name"] for d in dimensions]
-
     if args.source == "real":
         # parse artifact into section-based excerpts
         excerpts = parse_artifact_to_excerpts(args.input)

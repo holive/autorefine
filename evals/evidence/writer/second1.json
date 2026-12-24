@@ -1,0 +1,10 @@
+{
+  "labels": "# Label review\n\nFor synthetic data, `--auto-accept` stores weak labels with `label_provenance` set to `model_auto`. Exclude these labels from independent human evidence. Use interactive review to obtain independent human labels.",
+  "loop": "# After an edit\n\nOnce `mutation_response.md` exists, run `apply-mutation` to apply it. Reassess every required dimension before issuing a verdict. Reject the edit if any required dimension regresses, even if the total score rises.\n\n## Project\n\nUse the project directory.",
+  "shuttle": "# Gallery shuttle\n\nMeet at West Gate. The last bus leaves at 18:04 local time. Bring the blue ticket.",
+  "orders": "# Replacement orders\n\nSend the receipt to Returns and include the lot code with every request. Delivery timing is unconfirmed.",
+  "survey": "# Pilot follow-up\n\nWe invited 80 members. Of the 40 responses, 24 were positive. That is 60% of respondents.",
+  "release": "# Desktop rollout\n\nOn Monday, enable export only for Plus accounts. Basic users retain access to the existing dashboard without export.\n\n## Rollback\n\nDisable export. Keep saved reports.",
+  "venue": "# Studio bookings\n\nUse Hall B through Thursday and Hall D starting Friday. Each hall holds 35 people. At capacity, redirect visitors to the annex.",
+  "plants": "# Propagation log\n\nRecord tray IDs in the green book. Count sprouted seeds on day 7. Enter `0` if a tray is present but has no sprouts. If a tray is missing, enter `NA`."
+}

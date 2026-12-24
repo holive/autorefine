@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 # add parent to path so we can import the module
 sys.path.insert(0, str(Path(__file__).parent))
@@ -108,7 +109,8 @@ def test_batch_label_real():
 
         # create answers file
         answers = [
-            {"dimension": "problem_specificity", "heading": "The Problem", "label": "FAIL", "critique": "too vague"},
+            {"dimension": "problem_specificity", "heading": "The Problem", "label": "FAIL", "critique": "too vague",
+             "human_label": "PASS", "label_provenance": "human_blind"},
             {"dimension": "pricing_rationale", "heading": "Pricing", "label": "FAIL", "critique": "no justification"},
         ]
         answers_path = Path(tmpdir) / "answers.json"
@@ -126,7 +128,9 @@ def test_batch_label_real():
         assert len(matched) >= 2, f"expected >= 2 matched labels, got {len(matched)}"
 
         for label in matched:
-            assert label["human_label"] == "FAIL"
+            assert label["label"] == "FAIL"
+            assert "human_label" not in label
+            assert label["label_provenance"] == "batch_unverified"
             assert label["source"] == "real"
             assert label["critique"] != ""
 
@@ -224,6 +228,7 @@ def test_assisted_label_via_pexpect():
 
         for label in labels:
             assert label["human_label"] == "FAIL", f"expected FAIL (accepted), got {label['human_label']}"
+            assert label["label_provenance"] == "human_assisted_accept"
             assert label["model_label"] == "FAIL", "model_label should be populated"
             assert label["model_reason"].startswith("mock:"), "model_reason should match mock"
 
@@ -313,6 +318,46 @@ def test_auto_accept_preserves_model_provenance():
         shutil.rmtree(output_path.parent)
 
 
+def test_assisted_override_retains_assisted_provenance():
+    from importlib.machinery import SourceFileLoader
+    label_mod = SourceFileLoader("label", str(Path(__file__).parent / "3_label.py")).load_module()
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        response = folder / "response.jsonl"
+        output = folder / "output.jsonl"
+        response.write_text(json.dumps({"dimension": "clarity", "heading": "Notes",
+                                        "model_label": "PASS", "model_reason": "model reason"}))
+        excerpts = [{"text": "Reader can visit a desk", "heading": "Notes"}]
+        dimensions = [{"name": "clarity", "definition": "Find the desk", "keywords": ["reader", "desk"]}]
+        with patch.object(label_mod.Prompt, "ask", side_effect=["f", "missing a number"]):
+            label_mod.assisted_label_real(excerpts, dimensions, output, response)
+        assert json.loads(output.read_text())["label_provenance"] == "human_assisted_override"
+    return True
+
+
+def test_blind_synthetic_review_resumes_by_excerpt_and_hides_weak_references():
+    from importlib.machinery import SourceFileLoader
+    label_mod = SourceFileLoader("label", str(Path(__file__).parent / "3_label.py")).load_module()
+    with tempfile.TemporaryDirectory() as folder:
+        output = Path(folder) / "output.jsonl"
+        examples = [{"dimension": "clarity", "text": text, "model_label": "FAIL",
+                     "model_reason": "hidden model reference"} for text in ("First", "Second")]
+        dimensions = [{"name": "clarity", "definition": "Name a desk"}]
+        label_mod.auto_accept_synthetic(examples, output)
+        with label_mod.console.capture() as view, patch.object(
+            label_mod.Prompt, "ask", side_effect=["s", "p", "human reason"]
+        ):
+            label_mod.label_synthetic_examples(examples, dimensions, output)
+        assert "hidden model reference" not in view.get()
+        with patch.object(label_mod.Prompt, "ask", side_effect=["f", "human reason"]):
+            label_mod.label_synthetic_examples(list(reversed(examples)), dimensions, output)
+        rows = [row for row in label_mod.load_existing_labels(output)
+                if row["label_provenance"] == "human_blind"]
+        assert {row["text"] for row in rows} == {"First", "Second"}
+        assert len(rows) == 2
+    return True
+
+
 def test_model_labels_never_enter_heldout_split():
     """split logic reserves only independently labeled examples for test."""
     from importlib.machinery import SourceFileLoader
@@ -324,8 +369,8 @@ def test_model_labels_never_enter_heldout_split():
         validate_mod.LabeledExample(f"fail-{i}", "clarity", False, "synthetic", "model_auto")
         for i in range(8)
     ] + [
-        validate_mod.LabeledExample("human-pass", "clarity", True, "real", "human"),
-        validate_mod.LabeledExample("human-fail", "clarity", False, "real", "human"),
+        validate_mod.LabeledExample("human-pass", "clarity", True, "real", "human_blind"),
+        validate_mod.LabeledExample("human-fail", "clarity", False, "real", "human_blind"),
     ]
     split = validate_mod.create_three_way_split(examples)
     assert split.test
@@ -356,6 +401,8 @@ if __name__ == "__main__":
     for test_fn in [test_write_prelabel_request, test_batch_label_real, test_dry_run_real,
                     test_assisted_label_via_pexpect, test_codex_mock_roundtrip,
                     test_auto_accept_preserves_model_provenance,
+                    test_assisted_override_retains_assisted_provenance,
+                    test_blind_synthetic_review_resumes_by_excerpt_and_hides_weak_references,
                     test_model_labels_never_enter_heldout_split,
                     test_heldout_label_tuning_is_rejected]:
         try:

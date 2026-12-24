@@ -1,26 +1,13 @@
 #!/usr/bin/env python3
-"""
-phase2/run.py -- autonomous improvement loop (data-only, no LLM calls)
+"""File-based Markdown refinement. Use refine, advance and review for new runs.
 
-claude code handles all LLM work (judging + mutation) via SKILL.md.
-this script handles: init, cheap checks, scoring, keep/discard, logging, reporting.
-
-modes:
-  --init ARTIFACT --improve PATH           setup constraint hashes + baseline
-  --score-before --artifact PATH           run cheap checks, write judge request
-  --score-after                            read judge results, compute composite,
-                                           select weakest, write mutation request
-  --apply-mutation                         read mutation response, write all-
-                                           dimension judge requests
-  --verdict                                read after-judge results, keep/discard, log
-  --report PATH                            morning report from log
-  --review-checkpoints PATH --improve PATH review queued checkpoints
+Older score-before / score-after / apply-mutation / verdict commands retain
+their in-place behavior and separate checkpoint protocol.
 """
 
 import argparse
 import hashlib
 import json
-import math
 import re
 import shutil
 import sys
@@ -32,7 +19,18 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.prompt import Prompt
+from rich.text import Text
 from rich import box
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from phase2.checks import (
+    build_requests, digest, read, extract_constrained_sections, hash_sections, judge_inputs,
+    parse_dimensions_md, parse_improve_md, parse_judge_frontmatter, run_cheap_checks,
+)
+
+from phase2.refine import Session, add_commands, verdicts
 
 console = Console()
 
@@ -44,24 +42,6 @@ ITER_STATE = RUNS_DIR / 'current_iteration.json'
 # constraint hashing
 # ============================================================================
 
-def extract_constrained_sections(artifact_text: str, constraint_headings: List[str]) -> Dict[str, str]:
-    """extract sections matching constraint headings from artifact text"""
-    sections = {}
-    for heading in constraint_headings:
-        pattern = rf'^{re.escape(heading)}$.*?(?=^#+ |\Z)'
-        match = re.search(pattern, artifact_text, re.MULTILINE | re.DOTALL)
-        if match:
-            sections[heading] = match.group(0).strip()
-        else:
-            console.print(f"[yellow]warning: constrained heading '{heading}' not found[/yellow]")
-    return sections
-
-
-def hash_sections(sections: Dict[str, str]) -> Dict[str, str]:
-    """compute sha-256 hashes for each section"""
-    return {h: hashlib.sha256(c.encode('utf-8')).hexdigest() for h, c in sections.items()}
-
-
 def verify_constraints(artifact_path: Path, constraint_hashes_path: Path,
                        constraint_headings: List[str]) -> Tuple[bool, List[str]]:
     """verify constrained sections haven't changed"""
@@ -71,130 +51,12 @@ def verify_constraints(artifact_path: Path, constraint_hashes_path: Path,
     with open(constraint_hashes_path) as f:
         expected_hashes = json.load(f)
 
-    artifact_text = artifact_path.read_text()
+    artifact_text = read(artifact_path)
     current_sections = extract_constrained_sections(artifact_text, constraint_headings)
     current_hashes = hash_sections(current_sections)
 
     violations = [h for h, expected in expected_hashes.items() if current_hashes.get(h) != expected]
     return len(violations) == 0, violations
-
-
-# ============================================================================
-# improve.md / dimensions.md parsing
-# ============================================================================
-
-def parse_improve_md(improve_path: Path) -> Dict[str, Any]:
-    """parse improve.md for rubric, constraints, and end-to-end question"""
-    content = improve_path.read_text()
-    sections = {}
-    current_section = None
-    current_content = []
-
-    for line in content.split('\n'):
-        if line.startswith('## '):
-            if current_section:
-                sections[current_section] = '\n'.join(current_content).strip()
-            current_section = line[3:].strip()
-            current_content = []
-        else:
-            current_content.append(line)
-
-    if current_section:
-        sections[current_section] = '\n'.join(current_content).strip()
-
-    constraint_headings = []
-    if 'Hard constraints' in sections:
-        for line in sections['Hard constraints'].split('\n'):
-            if line.strip().startswith('-') and '#' in line:
-                match = re.search(r'"([^"]+)"', line)
-                if match:
-                    constraint_headings.append(match.group(1))
-
-    return {
-        'what_is_being_improved': sections.get('What is being improved', ''),
-        'what_good_looks_like': sections.get('What "good" looks like', ''),
-        'hard_constraints': constraint_headings,
-        'end_to_end_question': sections.get('End-to-end question', '').strip(),
-        'adversarial_persona': sections.get('Adversarial persona', '').strip(),
-    }
-
-
-def parse_dimensions_md(dimensions_path: Path) -> Dict[str, Any]:
-    """parse dimensions.md for cheap checks and dimension names"""
-    if not dimensions_path.exists():
-        return {'cheap_checks': [], 'dimensions': []}
-
-    content = dimensions_path.read_text()
-    cheap_checks = []
-    dimensions = []
-
-    # parse cheap checks
-    cheap_match = re.search(r'^## Cheap Checks\s*$(.+?)(?=^## |\Z)', content, re.MULTILINE | re.DOTALL)
-    if cheap_match:
-        for m in re.finditer(r'### (\w+)\n- Rule: (.+?)(?=\n### |\Z)', cheap_match.group(1), re.DOTALL):
-            cheap_checks.append({'name': m.group(1).strip(), 'rule': m.group(2).strip()})
-
-    # parse LLM judge dimensions
-    judge_match = re.search(r'^## LLM Judge Dimensions\s*$(.+?)(?=^## |\Z)', content, re.MULTILINE | re.DOTALL)
-    if judge_match:
-        for m in re.finditer(r'^### (\w+)', judge_match.group(1), re.MULTILINE):
-            dimensions.append(m.group(1))
-
-    return {'cheap_checks': cheap_checks, 'dimensions': dimensions}
-
-
-# ============================================================================
-# cheap check runner
-# ============================================================================
-
-def run_cheap_checks(artifact_text: str, cheap_checks: List[Dict]) -> Dict[str, str]:
-    """run deterministic cheap checks. returns {name: PASS|FAIL}"""
-    results = {}
-    text_lower = artifact_text.lower()
-
-    for check in cheap_checks:
-        name = check['name']
-        rule = check.get('rule', check.get('description', '')).lower()
-
-        if 'search for' in rule or 'must mention' in rule:
-            # extract terms from quoted strings or OR-separated patterns
-            terms = re.findall(r'"([^"]+)"', rule)
-            if terms:
-                results[name] = "PASS" if any(t.lower() in text_lower for t in terms) else "FAIL"
-            else:
-                results[name] = "PASS"
-
-        elif 'section' in rule or 'heading' in rule:
-            heading_match = re.search(r'"([^"]+)"', rule)
-            if heading_match:
-                results[name] = "PASS" if heading_match.group(1).lower() in text_lower else "FAIL"
-            else:
-                results[name] = "PASS"
-
-        elif 'count' in rule and 'rows' in rule:
-            # table row counting (e.g., risk register >= 5)
-            threshold_match = re.search(r'>= (\d+)', rule)
-            heading_match = re.search(r'"([^"]+)"', rule)
-            if threshold_match and heading_match:
-                threshold = int(threshold_match.group(1))
-                heading = heading_match.group(1)
-                # find section and count table rows
-                section_match = re.search(
-                    rf'{re.escape(heading)}.*?\n(\|.+?\n)+',
-                    artifact_text, re.IGNORECASE | re.DOTALL
-                )
-                if section_match:
-                    rows = len([l for l in section_match.group(0).split('\n')
-                               if l.strip().startswith('|') and '---' not in l]) - 1  # minus header
-                    results[name] = "PASS" if rows >= threshold else "FAIL"
-                else:
-                    results[name] = "FAIL"
-            else:
-                results[name] = "PASS"
-        else:
-            results[name] = "PASS"
-
-    return results
 
 
 # ============================================================================
@@ -300,39 +162,6 @@ def detect_stall(log_path: Path, threshold: int = 3) -> Dict[str, Any]:
 
 
 # ============================================================================
-# judge prompt loading
-# ============================================================================
-
-def parse_judge_frontmatter(judge_path: Path) -> Dict[str, Any]:
-    """parse judge prompt file for frontmatter"""
-    content = judge_path.read_text()
-    meta = {'dimension': judge_path.stem, 'tpr': 0.95, 'tnr': 0.95, 'weight': 1.0}
-
-    for line in content.split('\n')[:20]:
-        line = line.strip()
-        if line.startswith('dimension:'):
-            meta['dimension'] = line.split(':', 1)[1].strip()
-        elif line.startswith('test_tpr:') or line.startswith('tpr:'):
-            meta['tpr'] = float(line.split(':', 1)[1].strip())
-        elif line.startswith('test_tnr:') or line.startswith('tnr:'):
-            meta['tnr'] = float(line.split(':', 1)[1].strip())
-        elif line.startswith('weight:'):
-            meta['weight'] = float(line.split(':', 1)[1].strip())
-
-    return meta
-
-
-def load_judge_prompt(judge_path: Path) -> str:
-    """load judge prompt, stripping frontmatter"""
-    content = judge_path.read_text()
-    if content.startswith("---"):
-        end = content.find("---", 3)
-        if end > 0:
-            content = content[end + 3:].lstrip("\n")
-    return content
-
-
-# ============================================================================
 # context file (ground truth)
 # ============================================================================
 
@@ -376,9 +205,11 @@ def init_mode(artifact_path: Path, improve_path: Path):
     console.print(Panel.fit("initializing phase 2", style="bold blue"))
 
     improve_config = parse_improve_md(improve_path)
-    artifact_text = artifact_path.read_text()
+    artifact_text = read(artifact_path)
 
     sections = extract_constrained_sections(artifact_text, improve_config['hard_constraints'])
+    if set(sections) != set(improve_config['hard_constraints']):
+        raise SystemExit("Cannot initialize with missing frozen sections")
     hashes = hash_sections(sections)
 
     RUNS_DIR.mkdir(exist_ok=True)
@@ -398,6 +229,21 @@ def init_mode(artifact_path: Path, improve_path: Path):
     console.print("[bold green]initialization complete![/bold green]")
 
 
+def scoring_inputs(judge_dir, dimensions_path, improve_path, context_path):
+    judges, context, fingerprint = judge_inputs(
+        judge_dir, parse_dimensions_md(dimensions_path), context_path, dimensions_path=dimensions_path)
+    return judges, context, digest(json.dumps([fingerprint, read(dimensions_path), read(improve_path)]))
+
+
+def verify_scoring_inputs(state):
+    if 'dimensions_path' in state:
+        *_, fingerprint = scoring_inputs(
+            Path(state['judge_dir']), Path(state['dimensions_path']),
+            Path(state['improve_path']), state.get('context_path'))
+        if state['input_fingerprint'] != fingerprint:
+            raise ValueError('Scoring inputs changed. Restore them before resuming.')
+
+
 def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Path,
                       improve_path: Path, context_path: Optional[Path] = None,
                       force_rejudge: bool = False):
@@ -407,23 +253,24 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
         state['force_rejudge'] = True
     iteration = state.get('iteration', 0) + 1
 
-    artifact_text = artifact_path.read_text()
+    artifact_text = read(artifact_path)
 
     # verify constraints
     improve_config = parse_improve_md(improve_path)
     constraint_hashes_path = RUNS_DIR / 'constraint_hashes.json'
+    if not constraint_hashes_path.is_file():
+        raise SystemExit("Initialize the baseline before scoring")
+    frozen = json.loads(constraint_hashes_path.read_text())
+    if set(frozen) != set(improve_config['hard_constraints']):
+        raise SystemExit("Frozen headings differ from the initialized baseline")
     is_valid, violations = verify_constraints(artifact_path, constraint_hashes_path,
                                               improve_config['hard_constraints'])
     if not is_valid:
-        console.print(f"[bold red]constraint violation: {violations}[/bold red]")
-        approved_path = RUNS_DIR / 'approved.md'
-        shutil.copy(approved_path, artifact_path)
-        console.print("[yellow]reverted to approved version[/yellow]")
-        return
+        raise ValueError(f'Frozen content changed: {violations}. Working file left intact.')
 
     # run cheap checks
     dims_config = parse_dimensions_md(dimensions_path)
-    cheap_results = run_cheap_checks(artifact_text, dims_config['cheap_checks'])
+    cheap_results = run_cheap_checks(artifact_text, dims_config['cheap_checks'], strict=True)
 
     console.print(f"[cyan]cheap checks:[/cyan]")
     for name, result in cheap_results.items():
@@ -432,28 +279,21 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
 
     # write judge request for each dimension
     iter_dir = RUNS_DIR / f'iter_{iteration:03d}'
-    iter_dir.mkdir(parents=True, exist_ok=True)
-
-    judge_files = sorted(judge_dir.glob('*.md'))
-    # filter out batch/results files
-    judge_files = [f for f in judge_files if not any(s in f.name for s in ['_batch', '_results', '_truth', '_split'])]
+    judges, context, fingerprint = scoring_inputs(judge_dir, dimensions_path, improve_path, context_path)
+    iter_dir.mkdir(parents=True, exist_ok=False)
 
     # check for cached scores (reduces judge variance between iterations)
     cached = state.get('cached_scores')
-    last_decision = state.get('last_decision', '')
     force_rejudge = state.get('force_rejudge', False)
     use_cache = (
         cached is not None
-        and last_decision == 'DISCARDED'
+        and cached.get('inputs') == fingerprint
+        and cached.get('text') == hashlib.sha256(artifact_text.encode()).hexdigest()
         and not force_rejudge
         and not state.get('adversarial_findings')
     )
 
-    # build dimension weights from judge files
-    dimension_weights = {}
-    for jf in judge_files:
-        meta = parse_judge_frontmatter(jf)
-        dimension_weights[meta['dimension']] = meta.get('weight', 1.0)
+    dimension_weights = {d: weight for d, (_, weight) in judges.items()}
     required_dimensions = sorted(dimension_weights)
 
     if use_cache:
@@ -466,17 +306,7 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
         prompt_files = []
     else:
         # normal flow: write judge prompts for all dimensions
-        context_section = build_context_section(context_path)
-
-        requests = []
-        for jf in judge_files:
-            prompt = load_judge_prompt(jf)
-            meta = parse_judge_frontmatter(jf)
-            full_prompt = f"{prompt}\n{context_section}\n---\n\nARTIFACT TO EVALUATE:\n\n{artifact_text}\n\n---\n\nyour verdict (PASS or FAIL) and brief critique:"
-            requests.append({
-                'dimension': meta['dimension'],
-                'prompt': full_prompt,
-            })
+        requests = build_requests(judges, context, artifact_text)
 
         request_path = iter_dir / 'judge_request.jsonl'
         with open(request_path, 'w') as f:
@@ -495,18 +325,23 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
         'iteration': iteration,
         'phase': 'awaiting_judge_before',
         'artifact_path': str(artifact_path),
+        'dimensions_path': str(dimensions_path),
+        'improve_path': str(improve_path),
+        'judge_dir': str(judge_dir),
         'cheap_results': cheap_results,
         'artifact_snapshot': artifact_text,
         'dimension_weights': dimension_weights,
         'required_dimensions': required_dimensions,
         'context_path': str(context_path) if context_path else None,
         'used_cache': use_cache,
+        'input_fingerprint': fingerprint,
+        'frozen': frozen,
     }
     prev_findings = state.get('adversarial_findings', '')
     if prev_findings:
         new_state['adversarial_findings'] = prev_findings
     # preserve cached_scores through iterations
-    if cached and not force_rejudge:
+    if use_cache:
         new_state['cached_scores'] = cached
     save_state(new_state)
 
@@ -515,7 +350,7 @@ def score_before_mode(artifact_path: Path, dimensions_path: Path, judge_dir: Pat
         console.print(f"[green]cached judge scores written to {iter_dir / 'judge_response.jsonl'}[/green]")
         console.print(f"\n[bold]next:[/bold] run score-after (no judging needed -- cached scores used)")
     else:
-        console.print(f"[green]judge request written to {iter_dir / 'judge_request.jsonl'} ({len(judge_files)} dimensions)[/green]")
+        console.print(f"[green]judge request written to {iter_dir / 'judge_request.jsonl'} ({len(judges)} dimensions)[/green]")
         console.print(f"\n[bold]next:[/bold] launch one agent per dimension to judge in parallel.")
         console.print(f"  each agent reads its prompt file and returns a PASS/FAIL verdict.")
         console.print(f"  prompt files:")
@@ -537,40 +372,11 @@ def score_after_mode(judge_dir: Path, improve_path: Path):
         console.print(f"[red]judge response not found: {response_path}[/red]")
         sys.exit(1)
 
-    responses = []
-    with open(response_path) as f:
-        for line in f:
-            if line.strip():
-                responses.append(json.loads(line))
-
-    required_dimensions = set(state.get('required_dimensions', state.get('dimension_weights', {})))
-    response_dimensions = [r.get('dimension') for r in responses]
-    valid_response_dimensions = [d for d in response_dimensions if isinstance(d, str)]
-    invalid = [repr(d) for d in response_dimensions if not isinstance(d, str) or not d]
-    missing = sorted(required_dimensions - set(valid_response_dimensions))
-    duplicates = sorted({d for d in valid_response_dimensions if valid_response_dimensions.count(d) > 1})
-    unknown = sorted({d for d in valid_response_dimensions if d not in required_dimensions})
-    if missing or duplicates or unknown or invalid:
-        problems = []
-        if missing:
-            problems.append(f"missing: {', '.join(missing)}")
-        if duplicates:
-            problems.append(f"duplicates: {', '.join(duplicates)}")
-        if unknown:
-            problems.append(f"unknown: {', '.join(unknown)}")
-        if invalid:
-            problems.append(f"invalid dimensions: {', '.join(invalid)}")
-        console.print("[bold red]before-judge response is incomplete or invalid:[/bold red] " + '; '.join(problems))
-        raise SystemExit(1)
-
-    # build scores + critiques
-    llm_scores = {}
-    critiques = {}
-    for r in responses:
-        verdict_text = r.get('verdict', 'FAIL')
-        is_pass = verdict_text.strip().upper().startswith('PASS')
-        llm_scores[r['dimension']] = "PASS" if is_pass else "FAIL"
-        critiques[r['dimension']] = verdict_text
+    if state['phase'] != 'awaiting_judge_before' or Path(state['improve_path']).resolve() != improve_path.resolve():
+        raise ValueError('Expected the pending before-judge request and original project file')
+    verify_scoring_inputs(state)
+    critiques = verdicts(read(response_path), state['required_dimensions'])
+    llm_scores = {dim: 'PASS' if v.startswith('PASS:') else 'FAIL' for dim, v in critiques.items()}
 
     cheap_results = state.get('cheap_results', {})
     dimension_weights = state.get('dimension_weights', {})
@@ -671,6 +477,8 @@ def apply_mutation_mode(artifact_path: Path, dimensions_path: Path, judge_dir: P
     iteration = state['iteration']
     iter_dir = RUNS_DIR / f'iter_{iteration:03d}'
 
+    if state['phase'] != 'awaiting_mutation' or Path(state['artifact_path']).resolve() != artifact_path.resolve():
+        raise ValueError('Expected the pending mutation and original working file')
     response_path = iter_dir / 'mutation_response.md'
     if not response_path.exists():
         console.print(f"[red]mutation response not found: {response_path}[/red]")
@@ -696,36 +504,31 @@ def apply_mutation_mode(artifact_path: Path, dimensions_path: Path, judge_dir: P
         new_artifact = response_text.strip()
         rationale = "mutation applied (no delimiters)"
 
-    console.print(f"[green]mutation applied: {rationale}[/green]")
-
-    # write mutated artifact
-    artifact_path.write_text(new_artifact)
+    frozen = state.get('frozen')
+    if frozen is None or hash_sections(extract_constrained_sections(new_artifact, list(frozen))) != frozen:
+        raise SystemExit("Frozen section missing or changed. Candidate was not applied.")
+    current = read(artifact_path)
+    if current != state['artifact_snapshot'] and current != state.get('new_artifact'):
+        raise SystemExit("The working file changed. Refusing to overwrite it.")
 
     # run cheap checks on new version
     dims_config = parse_dimensions_md(dimensions_path)
-    cheap_results_after = run_cheap_checks(new_artifact, dims_config['cheap_checks'])
+    cheap_results_after = run_cheap_checks(new_artifact, dims_config['cheap_checks'], strict=True)
 
     # Re-score every required dimension after an arbitrary mutation. A change
     # aimed at one dimension can regress another, so carrying old scores
     # forward would make the composite acceptance decision unsound.
-    judge_files = sorted(judge_dir.glob('*.md'))
-    judge_files = [f for f in judge_files if not any(s in f.name for s in ['_batch', '_results', '_truth', '_split'])]
-
     # resolve context path from arg or state
     if not context_path:
         context_path_str = state.get('context_path')
         context_path = Path(context_path_str) if context_path_str else None
-    context_section = build_context_section(context_path)
-
-    requests = []
-    for jf in judge_files:
-        meta = parse_judge_frontmatter(jf)
-        prompt = load_judge_prompt(jf)
-        full_prompt = f"{prompt}\n{context_section}\n---\n\nARTIFACT TO EVALUATE:\n\n{new_artifact}\n\n---\n\nyour verdict (PASS or FAIL) and brief critique:"
-        requests.append({
-            'dimension': meta['dimension'],
-            'prompt': full_prompt,
-        })
+    judges, context, fingerprint = scoring_inputs(
+        judge_dir, dimensions_path, Path(state['improve_path']), context_path)
+    if state.get('input_fingerprint') != fingerprint:
+        raise SystemExit("Scoring inputs changed. Restart scoring on the baseline.")
+    requests = build_requests(judges, context, new_artifact)
+    artifact_path.write_text(new_artifact)
+    console.print(f"[green]mutation applied: {rationale}[/green]")
 
     request_path = iter_dir / 'judge_request_after.jsonl'
     with open(request_path, 'w') as f:
@@ -769,53 +572,16 @@ def verdict_mode(artifact_path: Path, stall_threshold: int = 3, adversarial_inte
         console.print(f"[red]after-judge response not found: {response_path}[/red]")
         sys.exit(1)
 
-    responses = []
-    with open(response_path) as f:
-        for line in f:
-            if line.strip():
-                responses.append(json.loads(line))
-
-    before_scores = state.get('llm_scores_before', {})
-    required_dimensions = set(state.get('required_dimensions', before_scores))
-    response_dimensions = [r.get('dimension') for r in responses]
-    valid_response_dimensions = [d for d in response_dimensions if isinstance(d, str)]
-    invalid = [repr(d) for d in response_dimensions if not isinstance(d, str) or not d]
-    duplicates = sorted({d for d in valid_response_dimensions if valid_response_dimensions.count(d) > 1})
-    unknown = sorted({d for d in valid_response_dimensions if d not in required_dimensions})
-    missing = sorted(required_dimensions - set(valid_response_dimensions))
-    candidate_hash = state.get('mutation_hash')
-    current_hash = hashlib.sha256(artifact_path.read_text().encode('utf-8')).hexdigest()
-    if candidate_hash and current_hash != candidate_hash:
-        console.print("[bold red]candidate artifact changed after judging; re-apply the mutation before retrying.[/bold red]")
-        raise SystemExit(1)
-    if duplicates or unknown or missing or invalid:
-        problems = []
-        if missing:
-            problems.append(f"missing: {', '.join(missing)}")
-        if duplicates:
-            problems.append(f"duplicates: {', '.join(duplicates)}")
-        if unknown:
-            problems.append(f"unknown: {', '.join(unknown)}")
-        if invalid:
-            problems.append(f"invalid dimensions: {', '.join(invalid)}")
-        # Keep the candidate in place and require a complete response before
-        # adoption. The candidate hash is checked above on every retry.
-        state['phase'] = 'awaiting_judge_after'
-        state['after_judge_error'] = '; '.join(problems)
-        save_state(state)
-        console.print(
-            "[bold red]after-judge response is incomplete or invalid:[/bold red] "
-            + '; '.join(problems)
-        )
-        console.print("[yellow]candidate retained; provide exactly one verdict for every required dimension and retry.[/yellow]")
-        raise SystemExit(1)
-
-    # All required dimensions were re-judged; no scores are carried forward.
-    llm_scores_after = {}
-    for r in responses:
-        verdict_text = r.get('verdict', 'FAIL')
-        is_pass = verdict_text.strip().upper().startswith('PASS')
-        llm_scores_after[r['dimension']] = "PASS" if is_pass else "FAIL"
+    if state['phase'] != 'awaiting_judge_after':
+        raise ValueError('No pending after-judge request')
+    verify_scoring_inputs(state)
+    before_scores = state['llm_scores_before']
+    current_hash = digest(read(artifact_path))
+    if state.get('mutation_hash', current_hash) != current_hash:
+        raise ValueError('Candidate changed since scoring. Restore it before retrying.')
+    cached_verdicts = verdicts(read(response_path), state.get('required_dimensions', before_scores))
+    llm_scores_after = {dim: 'PASS' if v.startswith('PASS:') else 'FAIL'
+                        for dim, v in cached_verdicts.items()}
 
     cheap_results_after = state.get('cheap_results_after', {})
     dimension_weights = state.get('dimension_weights', {})
@@ -835,7 +601,9 @@ def verdict_mode(artifact_path: Path, stall_threshold: int = 3, adversarial_inte
     )
 
     # keep or discard (strict: must be strictly better)
-    if composite_after > composite_before and not llm_regressions and not cheap_regressions and not cheap_missing:
+    unchanged = read(artifact_path).strip() == state['artifact_snapshot'].strip()
+    if (not unchanged and composite_after > composite_before and not llm_regressions
+            and not cheap_regressions and not cheap_missing):
         decision = "ADOPTED"
         best_path = RUNS_DIR / 'best.md'
         shutil.copy(artifact_path, best_path)
@@ -845,6 +613,8 @@ def verdict_mode(artifact_path: Path, stall_threshold: int = 3, adversarial_inte
         # restore original
         artifact_path.write_text(state['artifact_snapshot'])
         reasons = []
+        if unchanged:
+            reasons.append("no document change")
         if composite_after <= composite_before:
             reasons.append("composite did not improve")
         if llm_regressions:
@@ -870,6 +640,7 @@ def verdict_mode(artifact_path: Path, stall_threshold: int = 3, adversarial_inte
         'cheap_missing': cheap_missing,
         'mutation_rationale': state.get('mutation_rationale', ''),
         'decision': decision,
+        'unchanged': unchanged,
     }
     log_entry(entry)
 
@@ -883,13 +654,11 @@ def verdict_mode(artifact_path: Path, stall_threshold: int = 3, adversarial_inte
     next_state = {'iteration': iteration, 'phase': 'completed', 'last_decision': decision}
     if decision == 'ADOPTED':
         # cache the after-scores as the new baseline (artifact changed)
-        # rebuild full verdict strings from the complete after-judge response
-        cached_verdicts = {}
-        for r in responses:
-            cached_verdicts[r['dimension']] = r.get('verdict', 'FAIL')
         next_state['cached_scores'] = {
             'iteration': iteration,
             'scores': cached_verdicts,
+            'inputs': state.get('input_fingerprint'),
+            'text': current_hash,
         }
     else:
         # preserve existing cache (artifact unchanged)
@@ -966,7 +735,7 @@ def adversarial_mode(artifact_path: Path, improve_path: Path, interval: int = 5)
         return
 
     improve_config = parse_improve_md(improve_path)
-    artifact_text = artifact_path.read_text()
+    artifact_text = read(artifact_path)
 
     persona = improve_config.get('adversarial_persona', '')
     if not persona:
@@ -1021,6 +790,7 @@ for each objection:
     save_state({
         'iteration': iteration,
         'phase': 'awaiting_adversarial',
+        'review_question': improve_config['end_to_end_question'],
     })
 
     console.print(f"\n[bold cyan]adversarial pass (iteration {iteration})[/bold cyan]")
@@ -1069,6 +839,8 @@ def adversarial_process_mode():
     }
     with open(adv_log_path, 'a') as f:
         f.write(json.dumps(adv_entry) + '\n')
+
+    queue_checkpoint(iteration, state.get('review_question', ''))
 
     # save findings to state for next mutation request
     save_state({
@@ -1200,6 +972,33 @@ def generate_report(log_path: Path, judge_dir: Optional[Path]):
 # checkpoint review
 # ============================================================================
 
+def queue_checkpoint(iteration: int, question: str):
+    """Snapshot the retained revision after each scheduled or manual critique."""
+    candidate = (RUNS_DIR / 'best.md').read_bytes()
+    if candidate == (RUNS_DIR / 'approved.md').read_bytes():
+        return
+    digest = hashlib.sha256(candidate).hexdigest()
+    log = RUNS_DIR / 'log.jsonl'
+    for line in log.read_text().splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if (event.get('event') == 'CHECKPOINT' and event.get('digest') == digest
+                and event.get('question') == question):
+            return
+    snapshot = RUNS_DIR / f'iter_{iteration:03d}' / f'review-{digest}.md'
+    if not snapshot.exists():
+        snapshot.write_bytes(candidate)
+    if snapshot.read_bytes() != candidate:
+        raise SystemExit("Conflicting review snapshot")
+    log_entry({
+        'event': 'CHECKPOINT', 'iteration': iteration, 'digest': digest,
+        'question': question, 'verdicts': {'quality': 'pending'},
+        'timestamp': datetime.now().isoformat(),
+    })
+    console.print("Human review queued. Run review-checkpoints when ready.")
+
+
 def review_checkpoints(log_path: Path, improve_path: Path):
     """review queued checkpoints from unattended run"""
     improve_config = parse_improve_md(improve_path)
@@ -1213,37 +1012,56 @@ def review_checkpoints(log_path: Path, improve_path: Path):
     with open(log_path) as f:
         entries = [json.loads(l) for l in f if l.strip()]
 
+    done = {(e.get('iteration'), e.get('digest'), e.get('question')) for e in entries
+            if e.get('event') == 'CHECKPOINT_REVIEW'}
     checkpoints = [e for e in entries if e.get('event') == 'CHECKPOINT'
-                   and e.get('verdicts', {}).get('quality') == 'pending']
+                   and e.get('verdicts', {}).get('quality') == 'pending'
+                   and (e.get('iteration'), e.get('digest'), e.get('question')) not in done]
 
     if not checkpoints:
         console.print("[yellow]no pending checkpoints[/yellow]")
         return
 
-    approved_path = RUNS_DIR / 'approved.md'
-    best_path = RUNS_DIR / 'best.md'
+    approved_path = log_path.parent / 'approved.md'
 
     for ckpt in checkpoints:
         iteration = ckpt['iteration']
         console.print(f"\n[bold]checkpoint at iteration {iteration}[/bold]")
 
-        approved_text = approved_path.read_text()
-        best_text = best_path.read_text()
-
-        console.print("[bold]APPROVED:[/bold]")
-        console.print(Panel(approved_text[:500] + "...", border_style="green"))
-        console.print("[bold]BEST:[/bold]")
-        console.print(Panel(best_text[:500] + "...", border_style="blue"))
-
-        quality = Prompt.ask("better, worse, or same?", choices=["b", "w", "s"], default="s")
-        ete = Prompt.ask(f"E2E: {improve_config['end_to_end_question']}", choices=["y", "n"], default="n")
-
-        if quality == "b" and ete == "y":
-            shutil.copy(best_path, approved_path)
-            console.print("[bold green]approved updated[/bold green]")
-        elif quality in ["w", "s"]:
-            shutil.copy(approved_path, best_path)
-            console.print("[yellow]reverted to approved[/yellow]")
+        digest = ckpt.get('digest', '')
+        if not re.fullmatch(r'[0-9a-f]{64}', digest):
+            console.print("Legacy checkpoint has no verifiable snapshot. Review manually.")
+            continue
+        snapshot = log_path.parent / f'iter_{iteration:03d}' / f'review-{digest}.md'
+        candidate = snapshot.read_bytes()
+        if hashlib.sha256(candidate).hexdigest() != digest:
+            raise SystemExit("Review snapshot changed. No decision recorded.")
+        question = ckpt.get('question') or improve_config['end_to_end_question']
+        if not question:
+            raise SystemExit("Missing end-to-end question. Review remains pending.")
+        approved = approved_path.read_bytes()
+        console.print(Panel(Text(approved.decode()), title="Prior approval or initial baseline"))
+        console.print(Panel(Text(candidate.decode()), title="Candidate for review"))
+        quality = Prompt.ask("Better, worse, same or defer?", choices=["b", "w", "s", "d"], default="d")
+        if quality == "d":
+            return
+        ete = Prompt.ask(Text(question), choices=["y", "n", "d"], default="d")
+        if ete == "d":
+            return
+        if approved_path.read_bytes() != approved or snapshot.read_bytes() != candidate:
+            raise SystemExit("The comparison version changed. Review again.")
+        promote = quality == "b" and ete == "y"
+        if promote:
+            approved_path.write_bytes(candidate)
+        with log_path.open('a') as log:
+            log.write(json.dumps({
+                'event': 'CHECKPOINT_REVIEW', 'iteration': iteration, 'digest': digest,
+                'question': ckpt.get('question'), 'asked': question,
+                'compared_to': hashlib.sha256(approved).hexdigest(),
+                'verdicts': {'quality': quality, 'purpose': ete}, 'promoted': promote,
+                'timestamp': datetime.now().isoformat(),
+            }) + '\n')
+        console.print("Approved snapshot updated." if promote else "Prior approval retained.")
 
 
 def placeholders_mode(artifact_path: Path):
@@ -1252,7 +1070,7 @@ def placeholders_mode(artifact_path: Path):
         console.print(f"[red]artifact not found: {artifact_path}[/red]")
         sys.exit(1)
 
-    text = artifact_path.read_text()
+    text = read(artifact_path)
     pattern = r'\[PLACEHOLDER:\s*([^\]]+)\]'
     matches = []
 
@@ -1286,13 +1104,15 @@ def placeholders_mode(artifact_path: Path):
 # cli
 # ============================================================================
 
-def main():
+def parse_and_run():
     parser = argparse.ArgumentParser(
         description='phase 2 improvement loop (data-only, no LLM calls)',
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
 
     sub = parser.add_subparsers(dest='command', help='available commands')
+
+    add_commands(sub)
 
     # init
     p_init = sub.add_parser('init', help='initialize constraint hashes + baseline')
@@ -1352,7 +1172,9 @@ def main():
 
     args = parser.parse_args()
 
-    if args.command == 'init':
+    if args.command in ('refine', 'advance', 'review'):
+        Session(args).run(args.command)
+    elif args.command == 'init':
         init_mode(Path(args.artifact), Path(args.improve))
     elif args.command == 'score-before':
         ctx = Path(args.context) if getattr(args, 'context', None) else None
@@ -1379,6 +1201,13 @@ def main():
     else:
         parser.print_help()
         sys.exit(1)
+
+
+def main():
+    try:
+        parse_and_run()
+    except (ValueError, OSError, EOFError) as error:
+        raise SystemExit(f'Cannot proceed: {error}')
 
 
 if __name__ == '__main__':

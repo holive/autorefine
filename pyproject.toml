@@ -1,16 +1,21 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "autorefine"
 version = "0.1.0"
-description = "autonomous improvement loop for markdown artifacts"
+description = "File-based, human-reviewed Markdown refinement"
 requires-python = ">=3.11"
-dependencies = [
-    "anthropic>=0.40.0",
-    "rich>=13.0.0",
-    "jsonlines>=4.0.0",
-]
+dependencies = ["rich>=13.0.0"]
+
+[project.optional-dependencies]
+test = ["pexpect>=4"]
+
+[tool.setuptools]
+packages = ["phase1", "phase2"]
 
 [project.scripts]
-autorefine-label = "phase1.label:main"
-autorefine-generate = "phase1.generate_examples:main"
-autorefine-validate = "phase1.validate_judge:main"
+autorefine-label = "phase1:label"
+autorefine-validate = "phase1:validate"
 autorefine-run = "phase2.run:main"

@@ -1,0 +1,12 @@
+{
+ "labels":{"tests":[["model_auto"],["interactiv","human"]],"questions":[["What provenance value does automatic acceptance produce?","model_auto"],["Can automatic labels count as independent human evidence?","no"],["What review mode obtains human labels?","interactive"]]},
+ "loop":{"tests":[["apply-mutation","!score-after"],["(all|every|each) (the )?(required )?dimension"]],"questions":[["Which subcommand applies the prepared response?","apply-mutation"],["How many required dimensions are rechecked (all or target)?","all"],["Should a higher total with a required regression be accepted?","no"]]},
+ "shuttle":{"tests":[["west gate","!east gate"],["18:04","!18:40"]],"questions":[["Where should riders wait (gate name)?","West Gate"],["When does the bus leave (HH:MM)?","18:04"],["Which ticket color is required?","blue"]]},
+ "orders":{"tests":[["lot code"],["(unconfirmed|not (yet )?(been )?(confirmed|set|known)|unknown|no (confirmed|promised|guaranteed)|pending|hasn.t been confirmed|not (yet )?available|cannot (yet )?(promise|confirm))","!(three|3) (business )?days"]],"questions":[["Which team gets the receipt?","Returns"],["What identifier must accompany it?","lot code"],["Is there a confirmed delivery estimate?","no"]]},
+ "survey":{"tests":[["60\\s*%","!30\\s*%"],["\\b40\\b"]],"questions":[["What percent of respondents were positive?","60%"],["How many were invited?","80"],["How many responded?","40"]]},
+ "release":{"tests":[["plus","!all accounts"],["basic","dashboard"]],"questions":[["Which tier gains export?","Plus"],["What do Basic users keep?","dashboard"],["Do saved reports survive rollback?","yes"]]},
+ "venue":{"tests":[["hall d","friday"],["\\b35\\b"]],"questions":[["Where does Thursday's group meet (hall name)?","Hall B"],["Where does Friday's group meet (hall name)?","Hall D"],["Where does visitor 36 go if all earlier arrivals are still there?","annex"]]},
+ "plants":{"tests":[["\\bNA\\b","!leave a blank"],["\\b0\\b"]],"questions":[["What goes in the log for a lost tray?","NA"],["What goes in for a present tray with no sprouts?","0"],["On which day do you count (number)?","7"]]},
+ "print":{"tests":[["tuesday","16:00","utc"],["prepress","pdf"]],"questions":[["Which weekday is the proof due?","Tuesday"],["At what time and zone (HH:MM ZONE)?","16:00 UTC"],["Which team receives it?","Prepress"]]},
+ "keys":{"tests":[["\\b8\\b"],["facilities"]],"questions":[["Which locker (number)?","8"],["Who should be called for a jam?","Facilities"],["Where is the receipt left?","desk"]]}
+}
